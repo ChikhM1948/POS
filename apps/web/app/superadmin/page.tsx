@@ -284,8 +284,8 @@ function KeysPanel({ token, onSignOut }: { token: string; onSignOut: () => void 
       <form onSubmit={generate} className="grid gap-3 rounded-2xl bg-white p-5 shadow-card sm:grid-cols-6">
         <StoreSelect token={token} value={store} onChange={setStore} className={input} />
         <select value={form.kind} onChange={(e) => setForm({ ...form, kind: e.target.value as Kind })} className={input}>
-          <option value="trial">Essai (14 j)</option>
-          <option value="paid">Payante (365 j)</option>
+          <option value="trial">Essai (30 j)</option>
+          <option value="paid">Payante (30 j)</option>
           <option value="lifetime">À vie</option>
         </select>
         <input type="number" min={1} max={200} value={form.count} onChange={(e) => setForm({ ...form, count: Number(e.target.value) })} className={input} aria-label="Nombre de clés" />
@@ -307,7 +307,7 @@ function KeysPanel({ token, onSignOut }: { token: string; onSignOut: () => void 
         {!offline.key.trim() && (
           <div className="grid gap-3 sm:grid-cols-3">
             <select value={offline.kind} onChange={(e) => setOffline({ ...offline, kind: e.target.value as Kind, code: '' })} className={input}>
-              <option value="trial">Essai (14 j)</option><option value="paid">Payante (365 j)</option><option value="lifetime">À vie</option>
+              <option value="trial">Essai (30 j)</option><option value="paid">Payante (30 j)</option><option value="lifetime">À vie</option>
             </select>
             <input type="number" min={1} max={36500} value={offline.durationDays} onChange={(e) => setOffline({ ...offline, durationDays: e.target.value, code: '' })} placeholder="Durée en jours (défaut)" className={input} />
             <input value={offline.note} maxLength={200} onChange={(e) => setOffline({ ...offline, note: e.target.value })} placeholder="Note (client…)" className={input} />

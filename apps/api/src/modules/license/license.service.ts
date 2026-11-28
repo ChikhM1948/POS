@@ -5,7 +5,7 @@ import { Tenant } from '../../models/Tenant';
 import { LicensePayment } from '../../models/LicensePayment';
 import { createSofizpayOrder, checkSofizpayPayment } from './sofizpay';
 import { env } from '../../config/env';
-import { TRIAL_DAYS, LIFETIME_DAYS, LICENSE_LEASE_DAYS } from '@pos-dz/shared';
+import { TRIAL_DAYS, SUBSCRIPTION_DAYS, SUBSCRIPTION_PRICE_DZD, LIFETIME_DAYS, LICENSE_LEASE_DAYS } from '@pos-dz/shared';
 import type { LicenseKind, LicenseStatusDTO, SignedLicense } from '@pos-dz/shared';
 
 const DAY_MS = 86_400_000;
@@ -23,7 +23,7 @@ export function newKey(): string {
 }
 
 export async function generateKeys(count: number, kind: LicenseKind, durationDays: number | undefined, note?: string, assignedTenantId?: string) {
-  const days = durationDays ?? (kind === 'trial' ? TRIAL_DAYS : kind === 'lifetime' ? LIFETIME_DAYS : 365);
+  const days = durationDays ?? (kind === 'trial' ? TRIAL_DAYS : kind === 'lifetime' ? LIFETIME_DAYS : SUBSCRIPTION_DAYS);
   const docs = Array.from({ length: Math.min(Math.max(count, 1), 200) }, () => ({ key: newKey(), kind, durationDays: days, note, ...(assignedTenantId ? { assignedTenantId } : {}) }));
   await License.insertMany(docs);
   return docs.map((d) => ({ key: d.key, kind: d.kind, durationDays: d.durationDays }));
@@ -181,7 +181,7 @@ export function statusOf(license?: { kind?: LicenseKind; expiresAt?: Date } | nu
 
 /**
  * Statut du commerce. Les commerces créés avant l'introduction des licences (aucun champ `license`)
- * reçoivent un essai de 14 jours à partir de leur premier contrôle plutôt qu'un verrouillage immédiat.
+ * reçoivent un essai de 30 jours à partir de leur premier contrôle plutôt qu'un verrouillage immédiat.
  */
 export async function getTenantLicenseStatus(tenantId: string): Promise<LicenseStatusDTO> {
   const tenant = await Tenant.findById(tenantId).lean();
@@ -189,10 +189,29 @@ export async function getTenantLicenseStatus(tenantId: string): Promise<LicenseS
   if (!tenant.license?.expiresAt) {
     const now = new Date();
     const lic = { kind: 'trial' as const, activatedAt: now, expiresAt: new Date(now.getTime() + TRIAL_DAYS * DAY_MS) };
-    await Tenant.updateOne({ _id: tenantId, 'license.expiresAt': { $exists: false } }, { $set: { license: lic, status: 'trial' } });
-    return statusOf(lic);
+    const updated = await Tenant.updateOne({ _id: tenantId, 'license.expiresAt': null }, { $set: { license: lic, status: 'trial' } });
+    return updated.modifiedCount ? statusOf(lic) : getTenantLicenseStatus(tenantId);
   }
-  return statusOf(tenant.license);
+  const license = tenant.license;
+  if (license.kind === 'trial' && license.activatedAt && (!license.key || license.key.startsWith('TRIAL-'))) {
+    const expiresAt = new Date(license.activatedAt.getTime() + TRIAL_DAYS * DAY_MS);
+    const wasShortTrial = license.expiresAt.getTime() === license.activatedAt.getTime() + 14 * DAY_MS;
+    if (wasShortTrial && expiresAt > license.expiresAt) {
+      const renewedDeviceTrial = !license.key || await License.exists({
+        key: license.key, tenantId, revoked: false, kind: 'trial',
+      });
+      if (!renewedDeviceTrial) return statusOf(license);
+      const extended = await Tenant.findOneAndUpdate(
+        { _id: tenantId, 'license.kind': 'trial', 'license.key': license.key ?? null, 'license.expiresAt': license.expiresAt },
+        { $set: { 'license.expiresAt': expiresAt } }, { new: true },
+      );
+      if (extended?.license && license.key) await License.updateOne(
+        { key: license.key, revoked: false }, { $set: { expiresAt, durationDays: TRIAL_DAYS } },
+      );
+      return extended?.license ? statusOf(extended.license) : getTenantLicenseStatus(tenantId);
+    }
+  }
+  return statusOf(license);
 }
 
 /** Active / prolonge la licence d'un commerce existant avec une nouvelle clé. */
@@ -202,13 +221,23 @@ export async function activateForTenant(tenantId: string, rawKey: string): Promi
   return statusOf(lic);
 }
 
-/** Démarre un paiement SofizPay pour une licence à vie ; renvoie l'URL de paiement hébergée (CIB / Dahabia). */
+/** Démarre un paiement SofizPay pour 30 jours d'accès. */
 export async function startCheckout(tenantId: string, customer: { name?: string; email?: string; phone?: string }) {
-  const amount = env.lifetimePriceDzd;
-  const orderId = `POS-${tenantId.slice(-6).toUpperCase()}-${Date.now()}`;
-  const gw = await createSofizpayOrder({ amount, orderId, label: 'Licence POS a vie', ...customer });
+  const license = await getTenantLicenseStatus(tenantId);
+  if (license.kind === 'lifetime' && !license.expired) fail(409, 'Votre licence à vie est déjà active.');
+  return createMonthlyCheckout({ tenantId }, customer);
+}
+
+async function createMonthlyCheckout(owner: { tenantId: string } | { deviceId: string }, customer?: { name?: string; email?: string; phone?: string }) {
+  const amount = SUBSCRIPTION_PRICE_DZD;
+  const orderId = `POS-${randomBytes(20).toString('hex')}`;
+  const gw = await createSofizpayOrder({ amount, orderId, label: 'POS Beta - 30 jours', ...customer, desktop: 'deviceId' in owner });
   if (!gw.ok) fail(gw.status, gw.code === 'not_configured' ? 'Paiement en ligne non configuré.' : 'Le paiement en ligne est momentanément indisponible.');
-  await LicensePayment.create({ orderId, tenantId, amount, cibOrderId: gw.cibOrderId });
+  if (!gw.cibOrderId) fail(502, 'Référence de paiement indisponible.');
+  await LicensePayment.create({
+    ...owner, orderId, amount, cibOrderId: gw.cibOrderId, plan: 'monthly',
+    ...('deviceId' in owner ? { licenseKey: newKey() } : {}),
+  });
   return { orderId, paymentUrl: gw.paymentUrl, amount };
 }
 
@@ -219,10 +248,48 @@ export async function startCheckout(tenantId: string, customer: { name?: string;
 export async function fulfillPayment(orderId: string, paidAmount: number | undefined, sofizTxId?: string): Promise<LicenseStatusDTO | null> {
   const order = await LicensePayment.findOne({ orderId });
   if (!order) return null;
-  if (paidAmount !== undefined && paidAmount !== order.amount) {
+  if ((order.plan === 'monthly' || paidAmount !== undefined) && paidAmount !== order.amount) {
     console.warn('[license] montant incohérent pour', orderId);
     return null;
   }
+  if (order.plan === 'monthly') {
+    const now = new Date();
+    if (order.deviceId && order.licenseKey) {
+      const boundTo = `device:${order.deviceId}`;
+      const linked = await License.findOne({ boundTo, revoked: false, tenantId: { $ne: null } })
+        .select('tenantId').sort({ createdAt: -1 }).lean();
+      const deviceLicense = await License.findOneAndUpdate({ key: order.licenseKey }, { $setOnInsert: {
+        key: order.licenseKey, kind: 'paid', durationDays: SUBSCRIPTION_DAYS, revoked: false,
+        boundTo, redeemedAt: now, expiresAt: new Date(now.getTime() + SUBSCRIPTION_DAYS * DAY_MS),
+        note: `SofizPay ${orderId}`, ...(linked?.tenantId ? { tenantId: linked.tenantId } : {}),
+      } }, { upsert: true, new: true });
+      if (deviceLicense?.tenantId && deviceLicense.redeemedAt && deviceLicense.expiresAt && !deviceLicense.revoked) {
+        await Tenant.updateOne({
+          _id: deviceLicense.tenantId,
+          $or: [{ 'license.expiresAt': { $lt: deviceLicense.expiresAt } }, { 'license.expiresAt': { $exists: false } }],
+        }, { $set: {
+          status: 'active',
+          license: { key: deviceLicense.key, kind: 'paid', activatedAt: deviceLicense.redeemedAt, expiresAt: deviceLicense.expiresAt },
+        } });
+      }
+    } else if (order.tenantId) {
+      await Tenant.updateOne({
+        _id: order.tenantId, appliedSubscriptionOrders: { $ne: orderId },
+        $or: [{ 'license.kind': { $ne: 'lifetime' } }, { 'license.expiresAt': { $lte: now } }],
+      }, [{ $set: {
+        license: {
+          kind: 'paid',
+          activatedAt: now,
+          expiresAt: { $add: [{ $max: ['$license.expiresAt', now] }, SUBSCRIPTION_DAYS * DAY_MS] },
+        },
+        status: 'active',
+        appliedSubscriptionOrders: { $concatArrays: [{ $ifNull: ['$appliedSubscriptionOrders', []] }, [orderId]] },
+      } }]);
+    }
+    await LicensePayment.updateOne({ orderId, status: { $ne: 'paid' } }, { $set: { status: 'paid', paidAt: now, sofizTxId } });
+    return order.tenantId ? getTenantLicenseStatus(String(order.tenantId)) : { activated: true, expired: false };
+  }
+  if (!order.tenantId) return null;
   const claimed = await LicensePayment.findOneAndUpdate(
     { orderId, status: { $ne: 'paid' } },
     { $set: { status: 'paid', paidAt: new Date(), sofizTxId: sofizTxId ?? '' } },
@@ -238,12 +305,26 @@ export async function fulfillPayment(orderId: string, paidAmount: number | undef
 }
 
 /** Confirme une commande auprès de SofizPay (source de vérité) et émet la licence si elle est payée. */
-async function confirmWithGateway(order: { orderId: string; cibOrderId?: string | null; tenantId: unknown; status: string }) {
+async function confirmWithGateway(order: { orderId: string; cibOrderId?: string | null; status: string }) {
   if (order.status === 'paid') return true;
   if (!order.cibOrderId) return false;
   const check = await checkSofizpayPayment(order.cibOrderId);
   if (!check?.paid) return false;
   return !!(await fulfillPayment(order.orderId, check.amount, order.cibOrderId));
+}
+
+export function startDeviceCheckout(deviceId: string, customer: { name: string; email: string; phone: string }) {
+  if (!env.licensePrivateKey) fail(503, 'Signature des licences indisponible.');
+  return createMonthlyCheckout({ deviceId }, customer);
+}
+
+export async function verifyDeviceCheckout(deviceId: string, orderId: string) {
+  const order = await LicensePayment.findOne({ orderId, deviceId, plan: 'monthly' });
+  if (!order) fail(404, 'Commande introuvable.');
+  if (!(await confirmWithGateway(order))) return { paid: false };
+  const license = await License.findOne({ key: order.licenseKey, boundTo: `device:${deviceId}`, revoked: false });
+  if (!license?.redeemedAt || !license.expiresAt) fail(409, 'Licence indisponible pour ce poste.');
+  return { paid: true, license: signLicense({ key: license.key, kind: license.kind, activatedAt: license.redeemedAt, expiresAt: license.expiresAt }) };
 }
 
 /** Retour client : on interroge SofizPay plutôt que de croire l'URL de retour. */
@@ -258,8 +339,8 @@ export async function verifyCheckout(tenantId: string, orderId: string) {
  * Callback SofizPay : pas de secret ni de signature chez SofizPay, donc le contenu du callback n'est jamais cru.
  * Il sert uniquement de déclencheur : l'état réel du paiement est relu chez SofizPay.
  */
-export async function handleSofizpayCallback(orderId: string) {
-  const order = await LicensePayment.findOne({ orderId });
+export async function handleSofizpayCallback(reference: { orderId: string } | { cibOrderId: string }) {
+  const order = await LicensePayment.findOne(reference);
   if (order) await confirmWithGateway(order);
 }
 

@@ -4,6 +4,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { useAdminAuth } from '../../../lib/adminAuth';
 import { adminFetch } from '../../../lib/adminApi';
 import { StockMovementPanel } from '../../../components/admin/StockMovementPanel';
+import { InsightsPanel } from '../../../components/admin/reports/InsightsPanel';
 import { BatchesPanel } from '../../../components/admin/BatchesPanel';
 import { ReorderPanel } from '../../../components/admin/ReorderPanel';
 import { useTranslation } from '../../../lib/i18n/LanguageContext';
@@ -83,6 +84,9 @@ export default function StockPage() {
           ))}
         </select>
       </div>
+
+      {session && session.role !== 'cashier' && storeId && <InsightsPanel key={JSON.stringify([session.token, storeId, locale])}
+        token={session.token} storeId={storeId} stockStore={stores.find((store) => store.id === storeId)} />}
 
       {error && <p className="text-sm text-red-600">{error}</p>}
 

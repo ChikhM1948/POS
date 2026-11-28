@@ -521,12 +521,12 @@ export default function LandingPage() {
                 <p className="mt-3 text-sm leading-relaxed text-ink-2">{c.pricing.trialText}</p>
               </div>
               <div className="panel-dark rounded-[var(--radius-card)] p-8">
-                <p className="text-sm font-semibold text-white/70">{c.pricing.lifetimeLabel}</p>
+                <p className="text-sm font-semibold text-white/70">{c.pricing.monthlyLabel}</p>
                 <p className="mt-2 flex flex-wrap items-baseline gap-x-2 font-display text-5xl font-bold tracking-[-0.03em] text-signal-400">
                   <bdi dir="ltr">{c.pricing.price}</bdi> <span className="text-lg">{c.pricing.currency}</span>
-                  <span className="font-sans text-sm font-semibold text-white/70">{c.pricing.once}</span>
+                  <span className="font-sans text-sm font-semibold text-white/70">{c.pricing.interval}</span>
                 </p>
-                <p className="mt-3 text-sm leading-relaxed text-white/80">{c.pricing.lifetimeText}</p>
+                <p className="mt-3 text-sm leading-relaxed text-white/80">{c.pricing.monthlyText}</p>
                 <ul className="mt-4 space-y-2 text-sm text-white/90">
                   {c.pricing.points.map((p) => (
                     <li key={p} className="flex items-start gap-2"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round" className="mt-1 h-4 w-4 shrink-0 text-signal-400" aria-hidden="true"><path d="m5 12.5 4.5 4.5L19 7.5" /></svg>{p}</li>

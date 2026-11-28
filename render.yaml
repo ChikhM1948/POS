@@ -18,6 +18,14 @@ services:
         sync: false
       - key: LICENSE_ADMIN_KEY
         sync: false
+      - key: DEEPSEEK_API_KEY
+        sync: false
+      - key: SOFIZPAY_API_KEY
+        sync: false
+      - key: WEB_BASE_URL
+        sync: false
+      - key: SOFIZPAY_WEBHOOK_URL
+        sync: false
       # Mises à jour desktop : sur un volume persistant (disque Render, plan payant) — sinon les fichiers
       # publiés disparaissent à chaque redéploiement.
       - key: UPDATES_DIR

@@ -457,7 +457,9 @@ export interface SignupInput {
 }
 
 /** Licence d'un commerce : essai de 14 jours (clé `trial`) ou licence payante (clé `paid`). */
-export const TRIAL_DAYS = 14;
+export const TRIAL_DAYS = 30;
+export const SUBSCRIPTION_DAYS = 30;
+export const SUBSCRIPTION_PRICE_DZD = 300;
 
 /** `lifetime` = achat unique (8 000 DZD) : expiration repoussée à ~100 ans, jamais affichée comme un compte à rebours. */
 export type LicenseKind = 'trial' | 'paid' | 'lifetime';

@@ -12,3 +12,4 @@ apps/desktop/renderer/
 *.tsbuildinfo
 apps/desktop/native/
 packages/shared/index.js
+packages/shared/insights.js

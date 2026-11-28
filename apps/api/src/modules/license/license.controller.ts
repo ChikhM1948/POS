@@ -1,3 +1,4 @@
+import { SUBSCRIPTION_PRICE_DZD } from '@pos-dz/shared';
 import { Types } from 'mongoose';
 import { Tenant } from '../../models/Tenant';
 import { Router, Request, Response } from 'express';
@@ -5,7 +6,7 @@ import { timingSafeEqual } from 'node:crypto';
 import { asyncHandler } from '../../middleware/asyncHandler';
 import { requireAuth, requireRole, type AuthenticatedRequest } from '../../middleware/auth';
 import { env } from '../../config/env';
-import { activateForTenant, assignKeyToTenant, searchTenants, listTenantsOverview, generateKeys, getTenantLicenseStatus, handleSofizpayCallback, listKeys, redeemKey, renewLease, resetKeyBinding, revokeKey, signLicense, startCheckout, verifyCheckout } from './license.service';
+import { activateForTenant, assignKeyToTenant, searchTenants, listTenantsOverview, generateKeys, getTenantLicenseStatus, handleSofizpayCallback, listKeys, redeemKey, renewLease, resetKeyBinding, revokeKey, signLicense, startCheckout, startDeviceCheckout, verifyCheckout, verifyDeviceCheckout } from './license.service';
 import { loginPlatformAdmin, requirePlatformAdmin } from './platformAdmin.service';
 
 export const licenseRouter = Router();
@@ -130,15 +131,40 @@ licenseRouter.post('/activate', requireAuth, requireRole('store_admin', 'super_a
   res.json({ license: await activateForTenant(req.auth!.tenantId, req.body?.key) });
 }));
 
-/** Prix public de la licence à vie (affichage du bouton « Payer en ligne »). */
+/** Prix public de l’abonnement (affichage du bouton « Payer en ligne »). */
 licenseRouter.get('/price', (_req: Request, res: Response) => {
-  res.json({ lifetime: { amount: env.lifetimePriceDzd, currency: 'DZD' }, onlinePayment: !!env.sofizpayApiKey });
+  res.json({ monthly: { amount: SUBSCRIPTION_PRICE_DZD, currency: 'DZD' }, onlinePayment: !!env.sofizpayApiKey });
 });
 
-/** Paiement en ligne (SofizPay, CIB / Dahabia) d'une licence à vie pour le commerce authentifié. */
+/** Paiement en ligne (SofizPay, CIB / Dahabia) d'un abonnement pour le commerce authentifié. */
 licenseRouter.post('/checkout', requireAuth, requireRole('store_admin', 'super_admin'), asyncHandler(async (req: AuthenticatedRequest, res: Response) => {
-  const { name, email, phone } = req.body ?? {};
-  res.status(201).json(await startCheckout(req.auth!.tenantId, { name, email, phone }));
+  res.status(201).json(await startCheckout(req.auth!.tenantId, checkoutCustomer(req.body)));
+}));
+
+function checkoutCustomer(body: Record<string, unknown> | undefined) {
+  const field = (name: string) => typeof body?.[name] === 'string' ? String(body[name]).trim() : '';
+  const name = field('name');
+  const email = field('email');
+  const phone = field('phone');
+  if (!name || name.length > 120 || email.length > 254 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) || !/^\+?[0-9 .()-]{8,24}$/.test(phone)) {
+    throw Object.assign(new Error('Nom, e-mail et téléphone valides requis pour le paiement.'), { status: 400 });
+  }
+  return { name, email, phone };
+}
+
+function checkoutDeviceId(value: unknown) {
+  if (typeof value !== 'string' || !/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(value)) {
+    throw Object.assign(new Error('ID de poste invalide.'), { status: 400 });
+  }
+  return value.toLowerCase();
+}
+
+licenseRouter.post('/device-checkout', asyncHandler(async (req, res) => {
+  res.status(201).json(await startDeviceCheckout(checkoutDeviceId(req.body?.deviceId), checkoutCustomer(req.body)));
+}));
+
+licenseRouter.post('/device-checkout/verify', asyncHandler(async (req, res) => {
+  res.json(await verifyDeviceCheckout(checkoutDeviceId(req.body?.deviceId), String(req.body?.orderId ?? '')));
 }));
 
 /** Retour de paiement : vérifie auprès de SofizPay et active la licence si payée. */
@@ -152,6 +178,8 @@ licenseRouter.get('/checkout/:orderId', requireAuth, asyncHandler(async (req: Au
  */
 licenseRouter.post('/sofizpay/webhook', asyncHandler(async (req: Request, res: Response) => {
   const orderId = String(req.body?.order_id ?? req.body?.orderId ?? '');
-  if (orderId.startsWith('POS-')) await handleSofizpayCallback(orderId);
+  const providerId = String(req.body?.cib_transaction_id ?? req.body?.order_number ?? '');
+  if (/^[0-9]{1,32}$/.test(providerId)) await handleSofizpayCallback({ cibOrderId: providerId });
+  else if (orderId.startsWith('POS-')) await handleSofizpayCallback({ orderId });
   res.json({ received: true });
 }));

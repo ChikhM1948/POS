@@ -134,7 +134,7 @@ export function AdminShell({ children }: { children: ReactNode }) {
             {t('common.logout')}
           </button>
         </header>
-        {session && <LicenseGate token={session.token} canActivate={session.role === 'store_admin' || session.role === 'super_admin'} />}
+        {session && <LicenseGate token={session.token} tenantId={session.tenantId} canActivate={session.role === 'store_admin' || session.role === 'super_admin'} />}
         <main className="flex-1 p-8 print:p-0">{children}</main>
       </div>
     </div>

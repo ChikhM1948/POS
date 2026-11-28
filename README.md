@@ -66,3 +66,10 @@ POS/
 Ce dépôt contient le squelette architectural et des implémentations fonctionnelles des points
 les plus sensibles (mode offline, synchronisation, impression thermique). Il est prévu comme
 base à étendre, pas comme produit fini clé en main.
+
+## Bêta DeepSeek et abonnement
+
+- **Rapports** résume les ventes, compare deux périodes et présente les produits les plus et les moins performants en chiffre d’affaires parmi ceux qui ont enregistré des ventes. **Stock** analyse la disponibilité par magasin. La recherche accepte les noms, références et codes-barres.
+- Configurez `DEEPSEEK_API_KEY` dans l’environnement de l’API cloud. Une installation desktop liée au cloud utilise cette configuration. Pour une installation autonome, définissez la variable dans l’environnement du processus Electron. `DEEPSEEK_MODEL` est facultative. Les analyses nécessitent Internet et transmettent la question, les agrégats et les noms de produits à DeepSeek.
+- L’essai dure **30 jours**. Ensuite, un administrateur peut acheter **30 jours d’accès pour 300 DZD** par carte CIB ou Edahabia. Le renouvellement se fait par un nouveau paiement. Un achat web active le commerce. Un achat desktop active le poste et son commerce cloud si le poste y est déjà lié. Sur desktop, revenez dans l’application après le paiement et utilisez **Vérifier mon paiement**.
+- Pour le paiement, configurez `SOFIZPAY_API_KEY`, l’URL web publique (`WEB_BASE_URL` ou `NEXT_PUBLIC_BASE_URL`) et la paire de clés de licence pour le desktop. `SOFIZPAY_WEBHOOK_URL` permet la confirmation automatique côté serveur.

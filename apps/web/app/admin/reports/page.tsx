@@ -5,6 +5,7 @@ import { useAdminAuth } from '../../../lib/adminAuth';
 import { adminFetch } from '../../../lib/adminApi';
 import { DateRangeFilter, type DateRangeValue } from '../../../components/admin/DateRangeFilter';
 import { resolvePreset } from '../../../lib/dateRangePresets';
+import { InsightsPanel } from '../../../components/admin/reports/InsightsPanel';
 import { StatTile } from '../../../components/admin/reports/StatTile';
 import { RevenueBarChart } from '../../../components/admin/reports/RevenueBarChart';
 import { PaymentBreakdown } from '../../../components/admin/reports/PaymentBreakdown';
@@ -77,6 +78,10 @@ export default function ReportsPage() {
           <DateRangeFilter value={range} onChange={setRange} />
         </div>
       </div>
+
+      {session && <InsightsPanel key={JSON.stringify([session.token, range.from, range.to, storeId, locale])}
+        token={session.token} from={range.from} to={range.to} storeId={storeId}
+        stockStore={storeId ? stores.find((store) => store.id === storeId) : stores.find((store) => store.isMainStore) ?? stores[0]} />}
 
       {error && <p className="text-sm text-red-600">{error}</p>}
 

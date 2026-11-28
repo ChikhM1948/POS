@@ -1,3 +1,5 @@
+import { analyzeInsights } from '@pos-dz/shared/insights';
+import { netFetch } from '../netfetch';
 import { Router } from 'express';
 import type {
   CreatePurchaseInput, CreateStockMovementInput, ReorderGroupDTO, StockAlertsDTO, StockBalanceDTO, StockBatchDTO, StockMovementDTO,
@@ -22,7 +24,7 @@ function movementDTO(m: any): StockMovementDTO {
   };
 }
 
-export function stockRouter({ db }: Ctx) {
+export function stockRouter({ db, cloud }: Ctx) {
   const router = Router();
   const writers = requireRole('store_admin', 'stock_manager', 'super_admin');
 
@@ -206,6 +208,16 @@ export function stockRouter({ db }: Ctx) {
       }
     })();
     res.status(201).json({ movement: movementDTO(db.prepare('SELECT * FROM stock_movements WHERE id = ?').get(id)) });
+  }));
+
+  let nextAnalysisAt = 0;
+  router.post('/insights', writers, handler(async (req, res) => {
+    if (Date.now() < nextAnalysisAt) throw new HttpError(429, 'Réessayez dans quelques secondes.');
+    nextAnalysisAt = Date.now() + 5_000;
+    const { status, ...result } = process.env.DEEPSEEK_API_KEY
+      ? await analyzeInsights(req.body, netFetch, 'stock')
+      : await cloud.analyzeInsights('stock', req.body);
+    res.status(status).json(result);
   }));
 
   return router;

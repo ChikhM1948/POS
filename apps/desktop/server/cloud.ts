@@ -271,6 +271,27 @@ export class CloudSync {
     for (const k of ['cloud_url', 'cloud_email', 'cloud_password', 'cloud_previous_password', 'cloud_token', 'cloud_last_sync', 'cloud_last_error']) this.setMeta(k, undefined);
   }
 
+  async analyzeInsights(scope: 'reports' | 'stock', body: unknown) {
+    if (!this.getMeta('cloud_url')) return { status: 503, error: 'DeepSeek indisponible · DeepSeek غير متاح' };
+    try {
+      let token = this.getMeta('cloud_token') ?? await this.login();
+      let response = await this.http(`/${scope}/insights`, body, token);
+      if (response.status === 401) {
+        token = await this.login();
+        response = await this.http(`/${scope}/insights`, body, token);
+      }
+      if (response.status === 200 && typeof response.data.analysis === 'string') {
+        return { status: 200, analysis: response.data.analysis };
+      }
+      return {
+        status: response.status >= 400 && response.status <= 599 ? response.status : 502,
+        error: typeof response.data.error === 'string' ? response.data.error : 'DeepSeek indisponible · DeepSeek غير متاح',
+      };
+    } catch {
+      return { status: 502, error: 'DeepSeek indisponible · DeepSeek غير متاح' };
+    }
+  }
+
   private async replicate(records: Record<string, any[]>): Promise<void> {
     let token = this.getMeta('cloud_token') ?? (await this.login());
     let res = await this.http('/sync/replicate', { records }, token);

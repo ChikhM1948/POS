@@ -185,11 +185,61 @@ export class LicenseManager {
     }
     if (!license?.signature || !this.verifySignature(license)) throw new HttpError(400, "Code d'activation invalide.");
     const existing = this.current();
-    if (!existing || new Date(license.expiresAt) >= new Date(existing.expiresAt)) {
+    if (!existing || this.getMeta('license_denied') === existing.key || new Date(license.expiresAt) >= new Date(existing.expiresAt)) {
       this.setMeta('license', JSON.stringify(license));
       this.setMeta('license_denied', '');
     }
     return this.status();
+  }
+
+  private async checkoutRequest(path: string, body?: Record<string, string>) {
+    const base = this.cloudUrl() || DEFAULT_API_URL;
+    if (!base || !PUBLIC_KEY) throw new HttpError(503, 'Paiement en ligne indisponible.');
+    let response: Response;
+    try {
+      response = await netFetch(`${base}/license/${path}`, {
+        ...(body ? { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) } : {}),
+        signal: AbortSignal.timeout(20_000),
+      });
+    } catch {
+      throw new HttpError(502, 'Serveur de paiement inaccessible.');
+    }
+    const data = await response.json().catch(() => ({})) as {
+      error?: string; orderId?: string; paymentUrl?: string; paid?: boolean; license?: SignedLicense;
+    };
+    if (!response.ok) throw new HttpError(response.status, data.error ?? 'Paiement en ligne indisponible.');
+    return data;
+  }
+
+  async checkoutPrice() {
+    return this.checkoutRequest('price');
+  }
+
+  async startCheckout(customer: Record<string, string>) {
+    if (!this.status().expired) throw new HttpError(409, 'Votre accès est encore actif.');
+    const { orderId, paymentUrl } = await this.checkoutRequest('device-checkout', { ...customer, deviceId: this.deviceId() });
+    if (typeof orderId !== 'string' || typeof paymentUrl !== 'string' || !paymentUrl.startsWith('https://')) {
+      throw new HttpError(502, 'Lien de paiement invalide.');
+    }
+    this.setMeta('pending_checkout_orders', JSON.stringify([...this.pendingOrders(), orderId]));
+    return { paymentUrl };
+  }
+
+  private pendingOrders(): string[] {
+    return JSON.parse(this.getMeta('pending_checkout_orders') ?? '[]') as string[];
+  }
+
+  async verifyCheckout() {
+    const orders = this.pendingOrders();
+    for (const orderId of orders) {
+      const result = await this.checkoutRequest('device-checkout/verify', { deviceId: this.deviceId(), orderId });
+      if (!result.paid || !result.license) continue;
+      const code = 'POSL1.' + Buffer.from(JSON.stringify(result.license)).toString('base64url');
+      const license = this.activateOffline(code);
+      this.setMeta('pending_checkout_orders', JSON.stringify(this.pendingOrders().filter((id) => id !== orderId)));
+      if (!license.expired) return { paid: true, license };
+    }
+    return { paid: false };
   }
 
   /** Échange une clé auprès du serveur (Internet requis) puis stocke la licence signée. */
@@ -219,7 +269,7 @@ export class LicenseManager {
     if (!license || !this.verifySignature(license)) throw new HttpError(502, 'Licence reçue invalide (signature).');
     // Ne jamais raccourcir : une clé plus ancienne ne remplace pas une licence plus longue déjà en place.
     const existing = this.current();
-    if (!existing || new Date(license.expiresAt) >= new Date(existing.expiresAt)) {
+    if (!existing || this.getMeta('license_denied') === existing.key || new Date(license.expiresAt) >= new Date(existing.expiresAt)) {
       this.setMeta('license', JSON.stringify(license));
       this.setMeta('license_denied', '');
     }

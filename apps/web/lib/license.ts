@@ -26,7 +26,7 @@ export async function activateLicense(token: string | undefined, key: string): P
   return body.license as LicenseStatusDTO;
 }
 
-export interface LicensePrice { lifetime: { amount: number; currency: string }; onlinePayment: boolean }
+export interface LicensePrice { monthly: { amount: number; currency: string }; onlinePayment: boolean }
 
 export async function fetchLicensePrice(): Promise<LicensePrice | null> {
   try {
@@ -75,4 +75,13 @@ export async function fetchDeviceId(): Promise<string | null> {
   } catch {
     return null;
   }
+}
+
+export async function verifyDesktopCheckout(token: string): Promise<{ paid: boolean; license?: LicenseStatusDTO }> {
+  const res = await fetch(`${API_BASE_URL}/license/checkout/verify`, {
+    method: 'POST', headers: { Authorization: `Bearer ${token}` },
+  });
+  const body = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(body.error ?? `Erreur ${res.status}`);
+  return body;
 }

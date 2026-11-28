@@ -1,3 +1,5 @@
+import { analyzeInsights } from '@pos-dz/shared/insights';
+import { rateLimit } from '../../middleware/rateLimit';
 import { Router, Response } from 'express';
 import type { AuthenticatedRequest } from '../../middleware/auth';
 import { asyncHandler } from '../../middleware/asyncHandler';
@@ -21,7 +23,9 @@ reportsRouter.get('/summary', asyncHandler(async (req: AuthenticatedRequest, res
 reportsRouter.get('/top-products', asyncHandler(async (req: AuthenticatedRequest, res: Response) => {
   const { limit, ...rest } = req.query as Record<string, string | undefined>;
   const range = parseRange(rest);
-  const products = await getTopProducts(req.auth!.tenantId, range, limit ? parseInt(limit, 10) : undefined);
+  const productIds = typeof req.query.productIds === 'string' ? req.query.productIds.split(',').slice(0, 12) : undefined;
+  const products = await getTopProducts(req.auth!.tenantId, range,
+    limit ? Math.min(100, Math.max(1, parseInt(limit, 10) || 10)) : undefined, req.query.order === 'low', productIds);
   res.json({ products });
 }));
 
@@ -48,4 +52,9 @@ reportsRouter.get('/accounting-journal', asyncHandler(async (req: AuthenticatedR
   if (Number.isNaN(range.from.getTime()) || Number.isNaN(range.to.getTime())) return res.status(400).json({ error: 'Période invalide.' });
   const entries = await getAccountingJournal(req.auth!.tenantId, range);
   res.json({ entries });
+}));
+
+reportsRouter.post('/insights', rateLimit({ windowMs: 60_000, max: 6 }), asyncHandler(async (req, res) => {
+  const { status, ...result } = await analyzeInsights(req.body);
+  res.status(status).json(result);
 }));

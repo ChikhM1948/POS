@@ -323,7 +323,7 @@ export default function PosPage() {
   return (
     <div className="flex min-h-dvh flex-col bg-neutral-50 lg:h-dvh lg:overflow-hidden">
       <OfflineBanner localMode={LOCAL_MODE || !session.syncEnabled} />
-      <LicenseGate token={session.token} canActivate={false} />
+      <LicenseGate token={session.token} tenantId={session.tenantId} canActivate={false} />
       <header className="glass relative z-10 flex shrink-0 flex-wrap items-center justify-between gap-3 border-t-4 border-t-signal-500 px-4 py-3 lg:px-6">
         <div className="flex items-center gap-3">
           <BrandMark size={46} />

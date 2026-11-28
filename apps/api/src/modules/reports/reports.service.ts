@@ -90,12 +90,14 @@ export async function getSalesSummary(tenantId: string, filters: RangeFilters): 
  * Regroupe directement sur `lines.name` figé au moment de la vente (jamais un lookup Product) —
  * cohérent avec l'immuabilité des ventes, voir docs/DATA_MODEL.md#sale.
  */
-export async function getTopProducts(tenantId: string, filters: RangeFilters, limit = 10): Promise<TopProductDTO[]> {
+export async function getTopProducts(tenantId: string, filters: RangeFilters, limit = 10, low = false, productIds?: string[]): Promise<TopProductDTO[]> {
   const saleMatch = { ...baseMatch(tenantId, filters), type: 'sale', status: 'completed' };
 
+  const ids = productIds?.filter((id) => Types.ObjectId.isValid(id)).map((id) => new Types.ObjectId(id));
   const results = await Sale.aggregate([
     { $match: saleMatch },
     { $unwind: '$lines' },
+    ...(ids ? [{ $match: { 'lines.productId': { $in: ids } } }] : []),
     {
       $group: {
         _id: '$lines.productId',
@@ -105,7 +107,7 @@ export async function getTopProducts(tenantId: string, filters: RangeFilters, li
         revenueCents: { $sum: '$lines.lineTotalCents' },
       },
     },
-    { $sort: { revenueCents: -1 } },
+    { $sort: { revenueCents: low ? 1 : -1, _id: 1 } },
     { $limit: limit },
   ]);
 

@@ -1,3 +1,5 @@
+import { analyzeInsights } from '@pos-dz/shared/insights';
+import { rateLimit } from '../../middleware/rateLimit';
 import { Router, Response } from 'express';
 import type { AuthenticatedRequest } from '../../middleware/auth';
 import { requireRole } from '../../middleware/auth';
@@ -52,5 +54,12 @@ stockRouter.post(
 
     const movement = await createPurchase(req.auth!.tenantId, req.body);
     res.status(201).json({ movement });
+  }),
+);
+
+stockRouter.post('/insights', requireRole('store_admin', 'stock_manager', 'super_admin'), rateLimit({ windowMs: 60_000, max: 6 }),
+  asyncHandler(async (req, res) => {
+    const { status, ...result } = await analyzeInsights(req.body, fetch, 'stock');
+    res.status(status).json(result);
   }),
 );

@@ -31,6 +31,7 @@ export interface ITenant extends Document {
   syncEnabled: boolean;
   /** Licence active (essai 14 jours ou payante) — voir modules/license. Absente = commerce antérieur au système de licence. */
   license?: { key?: string; kind: 'trial' | 'paid' | 'lifetime'; activatedAt: Date; expiresAt: Date };
+  appliedSubscriptionOrders?: string[];
   createdAt: Date;
 }
 
@@ -62,6 +63,7 @@ const TenantSchema = new Schema<ITenant>(
     plan: { type: String, enum: ['starter', 'pro', 'enterprise'], default: 'starter' },
     status: { type: String, enum: ['active', 'suspended', 'trial'], default: 'trial' },
     syncEnabled: { type: Boolean, default: true },
+    appliedSubscriptionOrders: { type: [String], default: undefined },
     license: {
       key: String,
       kind: { type: String, enum: ['trial', 'paid', 'lifetime'] },

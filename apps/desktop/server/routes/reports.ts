@@ -1,3 +1,5 @@
+import { analyzeInsights } from '@pos-dz/shared/insights';
+import { netFetch } from '../netfetch';
 import { Router } from 'express';
 import { journalEntryFromInvoice, journalEntryFromSale } from '@pos-dz/shared';
 import type { JournalEntryDTO, SaleLine, SalePayment, TaxReturnDTO, DebtorDTO, DebtsSummaryDTO, ProfitSummaryDTO, SalesSummaryDTO, TopProductDTO } from '@pos-dz/shared';
@@ -12,7 +14,7 @@ function parseRange(q: Record<string, string | undefined>) {
   return { storeId: q.storeId, from: toIso(from), to: toIso(to) };
 }
 
-export function reportsRouter({ db }: Ctx) {
+export function reportsRouter({ db, cloud }: Ctx) {
   const router = Router();
 
   function filter(tenantId: string, r: ReturnType<typeof parseRange>, type: 'sale' | 'refund') {
@@ -52,9 +54,11 @@ export function reportsRouter({ db }: Ctx) {
   router.get('/top-products', handler((req, res) => {
     const { limit, ...rest } = req.query as Record<string, string | undefined>;
     const f = filter(req.auth!.tenantId, parseRange(rest), 'sale');
+    const productIds = typeof req.query.productIds === 'string' ? req.query.productIds.split(',').slice(0, 12) : [];
+    const productFilter = productIds.length ? ` AND json_extract(l.value,'$.productId') IN (${productIds.map(() => '?').join(',')})` : '';
     const rows = db.prepare(`SELECT json_extract(l.value,'$.productId') pid, MIN(json_extract(l.value,'$.name.fr')) name_fr, MIN(json_extract(l.value,'$.name.ar')) name_ar,
       SUM(json_extract(l.value,'$.quantity')) qty, SUM(json_extract(l.value,'$.lineTotalCents')) revenue
-      FROM sales s, json_each(s.lines) l WHERE ${f.where} GROUP BY pid ORDER BY revenue DESC LIMIT ?`).all(...f.args, limit ? parseInt(limit, 10) : 10) as any[];
+      FROM sales s, json_each(s.lines) l WHERE ${f.where}${productFilter} GROUP BY pid ORDER BY revenue ${req.query.order === 'low' ? 'ASC' : 'DESC'}, pid LIMIT ?`).all(...f.args, ...productIds, limit ? Math.min(100, Math.max(1, parseInt(limit, 10) || 10)) : 10) as any[];
     const products: TopProductDTO[] = rows.map((r) => ({
       productId: r.pid, name: { fr: r.name_fr, ar: r.name_ar ?? undefined }, quantity: r.qty, revenueCents: r.revenue,
     }));
@@ -175,6 +179,16 @@ export function reportsRouter({ db }: Ctx) {
       refundsCount: head.refunds,
     };
     res.json({ taxReturn });
+  }));
+
+  let nextAnalysisAt = 0;
+  router.post('/insights', handler(async (req, res) => {
+    if (Date.now() < nextAnalysisAt) throw new HttpError(429, 'Réessayez dans quelques secondes.');
+    nextAnalysisAt = Date.now() + 5_000;
+    const { status, ...result } = process.env.DEEPSEEK_API_KEY
+      ? await analyzeInsights(req.body, netFetch, 'reports')
+      : await cloud.analyzeInsights('reports', req.body);
+    res.status(status).json(result);
   }));
 
   return router;
