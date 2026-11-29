@@ -69,3 +69,21 @@ test('POS chat forwards bounded conversation context and only the permitted metr
   });
   assert.deepEqual(result, { status: 200, analysis: '15 unités.' });
 });
+
+test('product drafts send only the description and request JSON from DeepSeek', async (t) => {
+  const previousKey = process.env.DEEPSEEK_API_KEY;
+  t.after(() => {
+    if (previousKey === undefined) delete process.env.DEEPSEEK_API_KEY;
+    else process.env.DEEPSEEK_API_KEY = previousKey;
+  });
+  process.env.DEEPSEEK_API_KEY = 'test-key';
+  const result = await analyzeInsights({
+    mode: 'productDraft', question: 'Café moulu 250 g à 450 DA', stock: [{ name: 'Private' }],
+  }, async (_url, options) => {
+    const { messages, response_format } = JSON.parse(String(options?.body));
+    assert.deepEqual(response_format, { type: 'json_object' });
+    assert.deepEqual(JSON.parse(messages[1].content), { description: 'Café moulu 250 g à 450 DA' });
+    return Response.json({ choices: [{ message: { content: '{"nameFr":"Café moulu 250 g","sellingPriceDzd":450}' } }] });
+  }, 'stock');
+  assert.equal(result.status, 200);
+});

@@ -1,6 +1,8 @@
 'use client';
 
-import { useState, type ChangeEvent, type FormEvent } from 'react';
+import { useRef, useState, type ChangeEvent, type FormEvent } from 'react';
+import { adminFetch } from '../../lib/adminApi';
+import { generateInternalEan13 } from '../../lib/print/code128';
 import { useTranslation } from '../../lib/i18n/LanguageContext';
 import type { ProductDTO, ProductInput, TaxRate } from '@pos-dz/shared';
 
@@ -37,6 +39,7 @@ function resizeImageToDataUrl(file: File): Promise<string> {
 
 interface Props {
   initial?: ProductDTO | null;
+  assistantToken?: string;
   onSubmit: (input: ProductInput, initialStock?: { quantity: number; expiryDate?: string }) => Promise<void>;
   onCancel: () => void;
   /** false pour un caissier sans la permission "voir le prix d'achat" — masque le coût et la marge. */
@@ -59,7 +62,7 @@ const UNITS = [
 ];
 
 /** Formulaire création/édition — les montants sont saisis en DZD et convertis en centimes à la soumission. */
-export function ProductForm({ initial, onSubmit, onCancel, canViewCostPrice = true }: Props) {
+export function ProductForm({ initial, onSubmit, onCancel, canViewCostPrice = true, assistantToken }: Props) {
   const { t, locale } = useTranslation();
   const [sku, setSku] = useState(initial?.sku ?? '');
   const [barcode, setBarcode] = useState(initial?.barcode ?? '');
@@ -71,10 +74,11 @@ export function ProductForm({ initial, onSubmit, onCancel, canViewCostPrice = tr
   const initialUnit = initial?.unit ?? 'unité';
   const [unit, setUnit] = useState(initialUnit);
   const [customUnit, setCustomUnit] = useState(false);
+  const unitEdited = useRef(false);
   const [initialQty, setInitialQty] = useState('');
   const [expiryDate, setExpiryDate] = useState('');
-  const [priceInput, setPriceInput] = useState(centsToInput(initial?.sellingPriceCents));
-  const [costPriceInput, setCostPriceInput] = useState(centsToInput(initial?.costPriceCents));
+  const [priceInput, setPriceInput] = useState(initial ? centsToInput(initial.sellingPriceCents) : '');
+  const [costPriceInput, setCostPriceInput] = useState(initial ? centsToInput(initial.costPriceCents) : '');
   const [minSellingPriceInput, setMinSellingPriceInput] = useState(
     initial?.minSellingPriceCents !== undefined ? centsToInput(initial.minSellingPriceCents) : '',
   );
@@ -89,8 +93,81 @@ export function ProductForm({ initial, onSubmit, onCancel, canViewCostPrice = tr
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
+  const [description, setDescription] = useState('');
+  const [assistantBusy, setAssistantBusy] = useState(false);
+  const [assistantMessage, setAssistantMessage] = useState('');
+  const [assistantError, setAssistantError] = useState('');
+  const barcodeInput = useRef<HTMLInputElement>(null);
+  const assistant = locale === 'ar' ? {
+    title: 'إعداد المنتج بالذكاء الاصطناعي', description: 'وصف المنتج', example: 'مثال: قهوة مطحونة 250 غ بسعر 450 دج',
+    draft: 'ملء الحقول الفارغة', generate: 'توليد رمز شريطي داخلي', working: 'جارٍ الإعداد…',
+    privacy: 'يُرسل الوصف إلى DeepSeek. راجع البيانات قبل الحفظ.',
+    review: 'راجع الحقول المقترحة وأكمل البيانات الناقصة.', error: 'تعذّر إعداد المنتج.',
+  } : {
+    title: 'Préparer la fiche avec l’IA', description: 'Description du produit', example: 'Ex. Café moulu 250 g à 450 DA',
+    draft: 'Remplir les champs vides', generate: 'Générer un code-barres interne', working: 'Préparation en cours…',
+    privacy: 'La description est envoyée à DeepSeek. Vérifiez la fiche avant de l’enregistrer.',
+    review: 'Vérifiez les valeurs proposées et complétez les champs manquants.', error: 'Impossible de préparer la fiche.',
+  };
+
+  async function prepareDraft() {
+    if (!assistantToken || !description.trim() || assistantBusy) return;
+    setAssistantBusy(true);
+    setAssistantError('');
+    setAssistantMessage('');
+    try {
+      const { analysis } = await adminFetch<{ analysis: string }>(assistantToken, '/stock/insights', {
+        method: 'POST', body: JSON.stringify({ mode: 'productDraft', question: description.trim(), locale }),
+      });
+      const draft: unknown = JSON.parse(analysis);
+      if (!draft || typeof draft !== 'object' || Array.isArray(draft)) throw new Error(assistant.error);
+      const data = draft as Record<string, unknown>;
+      const text = (key: string, max: number) => typeof data[key] === 'string' ? data[key].trim().slice(0, max) : '';
+      const price = (key: string) => {
+        const amount = data[key];
+        return typeof amount === 'number' && amount >= 0 && amount <= 100_000_000 ? amount.toFixed(2) : '';
+      };
+      setNameFr((value) => value || text('nameFr', 180));
+      setNameAr((value) => value || text('nameAr', 180));
+      setSku((value) => value || text('sku', 64));
+      setCategory((value) => value || text('category', 100));
+      const proposedUnit = text('unit', 24);
+      if (proposedUnit && !unitEdited.current) {
+        setUnit(proposedUnit);
+        setCustomUnit(!UNITS.some(({ value }) => value === proposedUnit));
+      }
+      setPriceInput((value) => value || price('sellingPriceDzd'));
+      if (canViewCostPrice) setCostPriceInput((value) => value || price('costPriceDzd'));
+      setAssistantMessage(assistant.review);
+    } catch (err) {
+      setAssistantError(err instanceof SyntaxError ? assistant.error : err instanceof Error ? err.message : assistant.error);
+    } finally {
+      setAssistantBusy(false);
+    }
+  }
+
+  async function generateBarcode() {
+    if (!assistantToken || barcode.trim() || assistantBusy) return;
+    setAssistantBusy(true);
+    setAssistantError('');
+    try {
+      const { products } = await adminFetch<{ products: ProductDTO[] }>(assistantToken, '/products');
+      const used = new Set(products.flatMap((product) => [
+        product.barcode, product.sku, ...product.variants.flatMap((variant) => [variant.barcode, variant.sku]),
+      ]).filter((value): value is string => Boolean(value)));
+      const code = generateInternalEan13(used);
+      setBarcode((value) => value.trim() ? value : code);
+      barcodeInput.current?.focus();
+    } catch (err) {
+      setAssistantError(err instanceof Error ? err.message : assistant.error);
+    } finally {
+      setAssistantBusy(false);
+    }
+  }
+
   async function handleSubmit(e: FormEvent) {
     e.preventDefault();
+    if (assistantBusy) return;
     setError(null);
     setSubmitting(true);
     try {
@@ -144,6 +221,22 @@ export function ProductForm({ initial, onSubmit, onCancel, canViewCostPrice = tr
     <form onSubmit={handleSubmit} className="flex flex-col gap-4 rounded-xl bg-white shadow-card p-5">
       <h3 className="text-base font-semibold text-neutral-900">{initial ? t('productForm.titleEdit') : t('productForm.titleNew')}</h3>
 
+      {assistantToken && !initial && (
+        <fieldset className="grid gap-2 rounded-lg border border-neutral-200 px-3 pb-3">
+          <legend className="px-1 text-sm font-semibold text-neutral-900">{assistant.title}</legend>
+          <label className="grid gap-1 text-sm text-neutral-700">
+            {assistant.description}
+            <textarea rows={2} maxLength={300} value={description} onChange={(event) => setDescription(event.target.value)}
+              placeholder={assistant.example} className="rounded-lg border border-neutral-400 px-3 py-2" />
+          </label>
+          <button type="button" disabled={assistantBusy || submitting || !description.trim()} onClick={() => void prepareDraft()}
+            className="min-h-9 w-fit rounded-lg border border-brand-700 px-3 text-sm font-medium text-brand-700 disabled:opacity-50">{assistant.draft}</button>
+          <p className="text-xs text-neutral-600">{assistant.privacy}</p>
+        </fieldset>
+      )}
+      <p role="status" className="text-sm text-neutral-700 empty:hidden">{assistantBusy ? assistant.working : assistantMessage}</p>
+      {assistantError && <p role="alert" className="text-sm text-red-700">{assistantError}</p>}
+
       <div className="flex items-center gap-4">
         <div className="flex h-24 w-24 shrink-0 items-center justify-center overflow-hidden rounded-xl border border-dashed border-neutral-300 bg-neutral-50">
           {imageUrl ? (
@@ -172,14 +265,20 @@ export function ProductForm({ initial, onSubmit, onCancel, canViewCostPrice = tr
           {t('productForm.sku')}
           <input value={sku} onChange={(e) => setSku(e.target.value)} required className="rounded-lg border border-neutral-300 px-3 py-1.5 text-neutral-900 placeholder:text-neutral-400 focus:border-brand-500" />
         </label>
+        <div className="flex flex-col gap-1">
         <label className="flex flex-col gap-1 text-sm font-medium text-neutral-700">
           {t('productForm.barcode')}
-          <input value={barcode} onChange={(e) => setBarcode(e.target.value)} onKeyDown={(e) => {
+          <input ref={barcodeInput} value={barcode} onChange={(e) => setBarcode(e.target.value)} onKeyDown={(e) => {
             // Douchette sur clavier AZERTY/arabe : on lit la touche physique, pas le caractère produit.
             const digit = /^(?:Digit|Numpad)(\d)$/.exec(e.code)?.[1];
             if (digit && !e.ctrlKey && !e.altKey && !e.metaKey) { e.preventDefault(); setBarcode((b) => b + digit); }
           }} className="rounded-lg border border-neutral-300 px-3 py-1.5 text-neutral-900 placeholder:text-neutral-400 focus:border-brand-500" />
         </label>
+        {assistantToken && !barcode.trim() && (
+          <button type="button" disabled={assistantBusy || submitting} onClick={() => void generateBarcode()}
+            className="min-h-9 self-start rounded-lg border border-neutral-300 px-3 text-start text-sm text-brand-700 disabled:opacity-50">{assistant.generate}</button>
+        )}
+        </div>
         <label className="flex flex-col gap-1 text-sm font-medium text-neutral-700">
           {t('productForm.nameFr')}
           <input value={nameFr} onChange={(e) => setNameFr(e.target.value)} required className="rounded-lg border border-neutral-300 px-3 py-1.5 text-neutral-900 placeholder:text-neutral-400 focus:border-brand-500" />
@@ -197,6 +296,7 @@ export function ProductForm({ initial, onSubmit, onCancel, canViewCostPrice = tr
           <select
             value={customUnit || !UNITS.some((u) => u.value === unit) ? '__other__' : unit}
             onChange={(e) => {
+              unitEdited.current = true;
               if (e.target.value === '__other__') {
                 setCustomUnit(true);
                 setUnit('');
@@ -343,7 +443,7 @@ export function ProductForm({ initial, onSubmit, onCancel, canViewCostPrice = tr
       )}
       {error && <p className="text-sm text-red-600">{error}</p>}
       <div className="flex gap-2">
-        <button disabled={submitting} type="submit" className="rounded-lg bg-brand-600 px-4 py-2 text-sm font-medium text-white transition hover:bg-brand-700 disabled:cursor-not-allowed disabled:opacity-50">
+        <button disabled={submitting || assistantBusy} type="submit" className="rounded-lg bg-brand-600 px-4 py-2 text-sm font-medium text-white transition hover:bg-brand-700 disabled:cursor-not-allowed disabled:opacity-50">
           {submitting ? t('common.saving') : t('common.save')}
         </button>
         <button type="button" onClick={onCancel} className="rounded-lg border border-neutral-300 px-4 py-2 text-sm font-medium text-neutral-700 transition hover:bg-neutral-50">

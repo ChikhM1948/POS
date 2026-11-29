@@ -5,6 +5,7 @@ import { usePathname } from 'next/navigation';
 import { useEffect, useState, type ReactNode } from 'react';
 import { adminFetch } from '../../lib/adminApi';
 import { useAdminAuth } from '../../lib/adminAuth';
+import { AutomaticBrief } from './AutomaticBrief';
 import { BrandMark } from '../BrandMark';
 import { useLoadBranding } from '../../lib/branding';
 import { LicenseGate } from '../LicenseGate';
@@ -135,7 +136,10 @@ export function AdminShell({ children }: { children: ReactNode }) {
           </button>
         </header>
         {session && <LicenseGate token={session.token} tenantId={session.tenantId} canActivate={session.role === 'store_admin' || session.role === 'super_admin'} />}
-        <main className="flex-1 p-8 print:p-0">{children}</main>
+        <main className="flex-1 p-8 print:p-0">
+          {session && session.role !== 'cashier' && <AutomaticBrief key={JSON.stringify([session.tenantId, session.userId, session.role])} session={session} />}
+          {children}
+        </main>
       </div>
     </div>
   );

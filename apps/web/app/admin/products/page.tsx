@@ -127,6 +127,7 @@ export default function ProductsPage() {
           onSubmit={handleSubmit}
           onCancel={() => setEditing(null)}
           canViewCostPrice={canViewCostPrice}
+          assistantToken={session?.role === 'cashier' ? undefined : session?.token}
         />
       )}
 
