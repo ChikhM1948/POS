@@ -28,4 +28,44 @@ test('DeepSeek uses allowlisted fields and stock scope excludes financial report
     matches: [{ name: 'Thé', revenueCents: 5000 }],
     stock: Array.from({ length: 25 }, () => ({ name: 'Thé', quantity: 2, supplierEmail: 'private@example.test' })),
   }, send, 'stock'), { status: 200, analysis: 'Résumé' });
+  const noBalance = await analyzeInsights(
+    { question: 'ventes' },
+    async () => new Response(null, { status: 402 }),
+  );
+  assert.equal(noBalance.status, 502);
+  assert.match(noBalance.error ?? '', /Solde API DeepSeek insuffisant/);
+});
+
+test('POS chat forwards bounded conversation context and only the permitted metrics', async (t) => {
+  const previousKey = process.env.DEEPSEEK_API_KEY;
+  t.after(() => {
+    if (previousKey === undefined) delete process.env.DEEPSEEK_API_KEY;
+    else process.env.DEEPSEEK_API_KEY = previousKey;
+  });
+  process.env.DEEPSEEK_API_KEY = 'test-key';
+
+  const result = await analyzeInsights({
+    question: 'Combien en a-t-on vendu ?',
+    history: Array.from({ length: 6 }, (_, index) => ({
+      question: `Stock du café ${index} ?`,
+      answer: 'A'.repeat(2_000),
+      extra: 'ignored',
+    })),
+    stockScope: 'Toutes les boutiques',
+    matches: [{ name: 'Café', quantity: 4, soldQuantity: 15, sellingPriceCents: 40000 }],
+    mostSold: [{ name: 'Café', quantity: 15, unit: 'pcs' }],
+    debts: { totalCustomerDebtCents: 1500, topCustomers: [{ name: 'Private' }] },
+  }, async (_url, options) => {
+    const { messages } = JSON.parse(String(options?.body));
+    const context = JSON.parse(messages[1].content);
+    assert.equal(context.history.length, 4);
+    assert.equal(context.history[0].question, 'Stock du café 2 ?');
+    assert.equal(context.history[0].answer.length, 1800);
+    assert.equal(context.history[0].extra, undefined);
+    assert.equal(context.matches[0].soldQuantity, 15);
+    assert.equal(context.mostSold[0].unit, 'pcs');
+    assert.deepEqual(context.debts, { totalSupplierDebtCents: null, totalCustomerDebtCents: 1500 });
+    return Response.json({ choices: [{ message: { content: '15 unités.' } }] });
+  });
+  assert.deepEqual(result, { status: 200, analysis: '15 unités.' });
 });

@@ -25,7 +25,7 @@ reportsRouter.get('/top-products', asyncHandler(async (req: AuthenticatedRequest
   const range = parseRange(rest);
   const productIds = typeof req.query.productIds === 'string' ? req.query.productIds.split(',').slice(0, 12) : undefined;
   const products = await getTopProducts(req.auth!.tenantId, range,
-    limit ? Math.min(100, Math.max(1, parseInt(limit, 10) || 10)) : undefined, req.query.order === 'low', productIds);
+    limit ? Math.min(100, Math.max(1, parseInt(limit, 10) || 10)) : undefined, req.query.order === 'low', productIds, req.query.rankBy === 'quantity' ? 'quantity' : 'revenueCents');
   res.json({ products });
 }));
 

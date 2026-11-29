@@ -58,7 +58,7 @@ export function reportsRouter({ db, cloud }: Ctx) {
     const productFilter = productIds.length ? ` AND json_extract(l.value,'$.productId') IN (${productIds.map(() => '?').join(',')})` : '';
     const rows = db.prepare(`SELECT json_extract(l.value,'$.productId') pid, MIN(json_extract(l.value,'$.name.fr')) name_fr, MIN(json_extract(l.value,'$.name.ar')) name_ar,
       SUM(json_extract(l.value,'$.quantity')) qty, SUM(json_extract(l.value,'$.lineTotalCents')) revenue
-      FROM sales s, json_each(s.lines) l WHERE ${f.where}${productFilter} GROUP BY pid ORDER BY revenue ${req.query.order === 'low' ? 'ASC' : 'DESC'}, pid LIMIT ?`).all(...f.args, ...productIds, limit ? Math.min(100, Math.max(1, parseInt(limit, 10) || 10)) : 10) as any[];
+      FROM sales s, json_each(s.lines) l WHERE ${f.where}${productFilter} GROUP BY pid ORDER BY ${req.query.rankBy === 'quantity' ? 'qty' : 'revenue'} ${req.query.order === 'low' ? 'ASC' : 'DESC'}, pid LIMIT ?`).all(...f.args, ...productIds, limit ? Math.min(100, Math.max(1, parseInt(limit, 10) || 10)) : 10) as any[];
     const products: TopProductDTO[] = rows.map((r) => ({
       productId: r.pid, name: { fr: r.name_fr, ar: r.name_ar ?? undefined }, quantity: r.qty, revenueCents: r.revenue,
     }));

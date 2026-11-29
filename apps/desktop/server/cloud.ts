@@ -272,7 +272,12 @@ export class CloudSync {
   }
 
   async analyzeInsights(scope: 'reports' | 'stock', body: unknown) {
-    if (!this.getMeta('cloud_url')) return { status: 503, error: 'DeepSeek indisponible · DeepSeek غير متاح' };
+    if (!this.getMeta('cloud_url')) {
+      return {
+        status: 503,
+        error: 'Reliez ce poste au serveur dans Paramètres → Synchronisation cloud. · اربط هذا الجهاز بخادم المزامنة.',
+      };
+    }
     try {
       let token = this.getMeta('cloud_token') ?? await this.login();
       let response = await this.http(`/${scope}/insights`, body, token);
@@ -283,12 +288,15 @@ export class CloudSync {
       if (response.status === 200 && typeof response.data.analysis === 'string') {
         return { status: 200, analysis: response.data.analysis };
       }
+      if (response.status === 404) {
+        return { status: 502, error: 'Le serveur cloud ne propose pas encore l’analyse DeepSeek. · ميزة DeepSeek غير متاحة على الخادم.' };
+      }
       return {
         status: response.status >= 400 && response.status <= 599 ? response.status : 502,
         error: typeof response.data.error === 'string' ? response.data.error : 'DeepSeek indisponible · DeepSeek غير متاح',
       };
     } catch {
-      return { status: 502, error: 'DeepSeek indisponible · DeepSeek غير متاح' };
+      return { status: 502, error: 'Connexion au serveur cloud impossible. Vérifiez la synchronisation. · تعذّر الاتصال بخادم المزامنة.' };
     }
   }
 

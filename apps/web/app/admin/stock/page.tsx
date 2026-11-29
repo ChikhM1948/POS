@@ -86,7 +86,7 @@ export default function StockPage() {
       </div>
 
       {session && session.role !== 'cashier' && storeId && <InsightsPanel key={JSON.stringify([session.token, storeId, locale])}
-        token={session.token} storeId={storeId} stockStore={stores.find((store) => store.id === storeId)} />}
+        token={session.token} storeId={storeId} stockStores={stores.filter((store) => store.id === storeId)} />}
 
       {error && <p className="text-sm text-red-600">{error}</p>}
 

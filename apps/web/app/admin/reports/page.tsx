@@ -18,6 +18,7 @@ export default function ReportsPage() {
   const formatDZD = (cents: number) => formatCurrency(cents, locale);
   const { session } = useAdminAuth();
   const [stores, setStores] = useState<StoreDTO[]>([]);
+  const [storesLoading, setStoresLoading] = useState(true);
   const [storeId, setStoreId] = useState('');
   const [range, setRange] = useState<DateRangeValue>(resolvePreset('7d'));
   const [summary, setSummary] = useState<SalesSummaryDTO | null>(null);
@@ -29,9 +30,11 @@ export default function ReportsPage() {
 
   useEffect(() => {
     if (!session) return;
+    setStoresLoading(true);
     adminFetch<{ stores: StoreDTO[] }>(session.token, '/stores')
       .then(({ stores }) => setStores(stores))
-      .catch(() => undefined);
+      .catch(() => setStores([]))
+      .finally(() => setStoresLoading(false));
   }, [session]);
 
   const load = useCallback(async () => {
@@ -81,7 +84,7 @@ export default function ReportsPage() {
 
       {session && <InsightsPanel key={JSON.stringify([session.token, range.from, range.to, storeId, locale])}
         token={session.token} from={range.from} to={range.to} storeId={storeId}
-        stockStore={storeId ? stores.find((store) => store.id === storeId) : stores.find((store) => store.isMainStore) ?? stores[0]} />}
+        storesLoading={storesLoading} stockStores={storeId ? stores.filter((store) => store.id === storeId) : stores} />}
 
       {error && <p className="text-sm text-red-600">{error}</p>}
 
