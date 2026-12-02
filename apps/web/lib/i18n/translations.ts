@@ -57,6 +57,9 @@ export interface TranslationDict {
     discountTotal: string;
     noProductFound: string;
     noProductsSynced: string;
+    catalogSyncing: string;
+    catalogSyncFailed: string;
+    catalogReadFailed: string;
     noSearchResults: string;
     promoBadge: string;
     purchasePrice: string;
@@ -72,6 +75,8 @@ export interface TranslationDict {
       increase: string;
       remove: string;
       clear: string;
+      cleared: string;
+      undoClear: string;
     };
   };
   login: {
@@ -791,6 +796,7 @@ export interface TranslationDict {
     totalToPay: string;
     amountReceived: string;
     exact: string;
+    backspace: string;
     changeDue: string;
     insufficientAmount: string;
     confirm: string;
@@ -996,7 +1002,10 @@ const fr: TranslationDict = {
     addProduct: 'Ajouter {name} au panier',
     discountTotal: 'Remises',
     noProductFound: 'Aucun produit pour « {value} »',
-    noProductsSynced: "Aucun produit synchronisé. Vérifiez que l'API est démarrée et que le seed a été exécuté.",
+    noProductsSynced: 'Le catalogue est vide. Demandez à votre responsable d’ajouter des produits.',
+    catalogSyncing: 'Synchronisation du catalogue…',
+    catalogSyncFailed: 'Catalogue indisponible. Vérifiez la connexion du poste. La synchronisation reprendra automatiquement.',
+    catalogReadFailed: 'Impossible de lire le catalogue sur ce poste. Rechargez la caisse.',
     noSearchResults: 'Aucun produit ne correspond à cette recherche.',
     promoBadge: 'Promo',
     purchasePrice: "Prix d'achat",
@@ -1012,6 +1021,8 @@ const fr: TranslationDict = {
       increase: 'Augmenter',
       remove: 'Retirer',
       clear: 'Vider',
+      cleared: 'Panier vidé.',
+      undoClear: 'Restaurer le panier',
     },
   },
   login: {
@@ -1738,6 +1749,7 @@ const fr: TranslationDict = {
     totalToPay: 'Total à payer',
     amountReceived: 'Montant reçu',
     exact: 'Appoint',
+    backspace: 'Effacer le dernier chiffre',
     changeDue: 'Monnaie à rendre',
     insufficientAmount: 'Montant insuffisant',
     confirm: 'Valider le paiement',
@@ -1943,7 +1955,10 @@ const ar: TranslationDict = {
     addProduct: 'إضافة {name} إلى السلة',
     discountTotal: 'التخفيضات',
     noProductFound: 'لا يوجد منتج مطابق لـ « {value} »',
-    noProductsSynced: 'لا يوجد أي منتج تمت مزامنته. تأكد من أن واجهة البرمجة (API) قيد التشغيل وأن البيانات الأولية تم إدخالها.',
+    noProductsSynced: 'الكتالوج فارغ. اطلب من المسؤول إضافة منتجات.',
+    catalogSyncing: 'جارٍ مزامنة الكتالوج…',
+    catalogSyncFailed: 'الكتالوج غير متاح. تحقّق من اتصال هذا الجهاز. ستُستأنف المزامنة تلقائيًا.',
+    catalogReadFailed: 'تعذّرت قراءة الكتالوج على هذا الجهاز. أعد تحميل واجهة الصندوق.',
     noSearchResults: 'لا يوجد منتج يطابق هذا البحث.',
     promoBadge: 'عرض',
     purchasePrice: 'سعر الشراء',
@@ -1959,6 +1974,8 @@ const ar: TranslationDict = {
       increase: 'زيادة',
       remove: 'إزالة',
       clear: 'تفريغ',
+      cleared: 'تم تفريغ السلة.',
+      undoClear: 'استعادة السلة',
     },
   },
   login: {
@@ -2685,6 +2702,7 @@ const ar: TranslationDict = {
     totalToPay: 'المبلغ الإجمالي المستحق',
     amountReceived: 'المبلغ المستلم',
     exact: 'المبلغ المضبوط',
+    backspace: 'حذف الرقم الأخير',
     changeDue: 'الباقي المستحق',
     insufficientAmount: 'المبلغ غير كافٍ',
     confirm: 'تأكيد الدفع',

@@ -68,9 +68,9 @@ export default function ReportsPage() {
   return (
     <div className="flex flex-col gap-6">
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <h1 className="text-lg font-semibold tracking-tight text-neutral-900">{t('reports.title')}</h1>
+        <h1 className="font-display text-3xl font-bold text-neutral-900 sm:text-4xl">{t('reports.title')}</h1>
         <div className="flex flex-wrap items-center gap-2">
-          <select value={storeId} onChange={(e) => setStoreId(e.target.value)} className="rounded-lg border border-neutral-300 px-3 py-2 text-sm text-neutral-900 placeholder:text-neutral-400 focus:border-brand-500">
+          <select aria-label={t('sales.allStores')} value={storeId} onChange={(e) => setStoreId(e.target.value)} className="min-h-11 max-w-full rounded-lg border border-neutral-300 bg-white px-3 text-sm text-neutral-900 focus:border-brand-700">
             <option value="">{t('sales.allStores')}</option>
             {stores.map((s) => (
               <option key={s.id} value={s.id}>
@@ -90,39 +90,38 @@ export default function ReportsPage() {
 
       {summary && (
         <>
-          {/* lg plutôt que sm : la colonne de contenu perd ~224px au profit de la barre latérale,
-              donc les seuils Tailwind (basés sur la largeur totale du viewport) doivent être
-              décalés pour laisser assez de place à 4 tuiles avant de passer sur cette grille. */}
-          <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+          <div className="grid grid-cols-2 gap-px overflow-hidden rounded-xl border border-neutral-200 bg-neutral-200 xl:grid-cols-4">
             <StatTile
+              variant="featured"
               label={t('reports.netRevenue')}
               value={formatDZD(summary.netRevenueCents)}
               hint={`${summary.salesCount} ${summary.salesCount > 1 ? t('reports.salesCountPlural') : t('reports.salesCountSingular')}`}
             />
-            <StatTile label={t('reports.avgBasket')} value={formatDZD(summary.averageBasketCents)} />
-            <StatTile label={t('reports.taxCollected')} value={formatDZD(summary.taxCollectedCents)} />
+            <StatTile variant="grouped" label={t('reports.avgBasket')} value={formatDZD(summary.averageBasketCents)} />
+            <StatTile variant="grouped" label={t('reports.taxCollected')} value={formatDZD(summary.taxCollectedCents)} />
             <StatTile
+              variant="grouped"
               label={t('reports.refunds')}
               value={formatDZD(summary.refundsCents)}
               hint={`${summary.refundsCount} ${summary.refundsCount > 1 ? t('reports.refundsCountPlural') : t('reports.refundsCountSingular')}`}
             />
-            {profit && <StatTile label={t('reports.netProfit')} value={formatDZD(profit.grossProfitCents)} hint={t('reports.marginHint', { percent: profit.marginPercent })} />}
-            {debts && <StatTile label={t('reports.supplierDebts')} value={formatDZD(debts.totalSupplierDebtCents)} />}
-            {debts && <StatTile label={t('reports.customerDebts')} value={formatDZD(debts.totalCustomerDebtCents)} />}
+            {profit && <StatTile variant="grouped" label={t('reports.netProfit')} value={formatDZD(profit.grossProfitCents)} hint={t('reports.marginHint', { percent: profit.marginPercent })} />}
+            {debts && <StatTile variant="grouped" label={t('reports.supplierDebts')} value={formatDZD(debts.totalSupplierDebtCents)} />}
+            {debts && <StatTile variant="grouped" label={t('reports.customerDebts')} value={formatDZD(debts.totalCustomerDebtCents)} />}
           </div>
 
-          <div className="grid grid-cols-1 gap-4 lg:grid-cols-3">
-            <div className="rounded-xl bg-white shadow-card p-4 lg:col-span-2">
-              <h2 className="mb-4 text-sm font-semibold text-neutral-700">{t('reports.revenueByDay')}</h2>
+          <div className="grid grid-cols-1 gap-4 xl:grid-cols-3">
+            <div className="min-w-0 rounded-xl border border-neutral-200 bg-white p-4 xl:col-span-2">
+              <h2 className="mb-4 font-display text-lg font-semibold text-neutral-900">{t('reports.revenueByDay')}</h2>
               <RevenueBarChart data={summary.revenueByDay} />
             </div>
-            <div className="rounded-xl bg-white shadow-card p-4">
-              <h2 className="mb-4 text-sm font-semibold text-neutral-700">{t('reports.byPaymentMethod')}</h2>
+            <div className="min-w-0 rounded-xl border border-neutral-200 bg-white p-4">
+              <h2 className="mb-4 font-display text-lg font-semibold text-neutral-900">{t('reports.byPaymentMethod')}</h2>
               <PaymentBreakdown data={summary.revenueByPaymentMethod} />
             </div>
           </div>
 
-          <div className="rounded-xl bg-white shadow-card p-4">
+          <div className="min-w-0 rounded-xl border border-neutral-200 bg-white p-4">
             <h2 className="mb-3 text-sm font-semibold text-neutral-700">{t('reports.topProducts')}</h2>
             <table className="w-full text-sm">
               <thead className="border-b border-neutral-200 text-start text-xs font-medium text-neutral-500">
@@ -156,11 +155,11 @@ export default function ReportsPage() {
 
           {debts && (
             <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
-              <div className="rounded-xl bg-white shadow-card p-4">
+              <div className="min-w-0 rounded-xl border border-neutral-200 bg-white p-4">
                 <h2 className="mb-3 text-sm font-semibold text-neutral-700">{t('reports.topSuppliers')}</h2>
                 <DebtorTable rows={debts.topSuppliers} formatDZD={formatDZD} t={t} />
               </div>
-              <div className="rounded-xl bg-white shadow-card p-4">
+              <div className="min-w-0 rounded-xl border border-neutral-200 bg-white p-4">
                 <h2 className="mb-3 text-sm font-semibold text-neutral-700">{t('reports.topCustomers')}</h2>
                 <DebtorTable rows={debts.topCustomers} formatDZD={formatDZD} t={t} />
               </div>

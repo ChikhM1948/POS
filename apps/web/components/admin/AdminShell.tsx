@@ -82,16 +82,16 @@ export function AdminShell({ children }: { children: ReactNode }) {
   const visibleNav = NAV.filter((item) => !item.roles || (session && item.roles.includes(session.role)));
 
   return (
-    <div className="flex min-h-screen bg-neutral-100 print:block print:min-h-0">
-      <aside className="panel-dark sticky top-0 flex h-screen w-64 print:hidden shrink-0 flex-col overflow-y-auto p-3">
-        <div className="mb-6 flex items-center gap-2.5 px-1">
-          <BrandMark size={42} />
+    <div className="flex min-h-dvh flex-col bg-neutral-100 lg:flex-row print:block print:min-h-0">
+      <aside className="panel-dark flex min-w-0 shrink-0 flex-col bg-brand-950 bg-none p-3 lg:sticky lg:top-0 lg:h-dvh lg:w-56 lg:overflow-y-auto lg:p-4 print:hidden">
+        <div className="mb-2 flex items-center gap-2.5 px-1 lg:mb-5 lg:border-b lg:border-white/[0.15] lg:pb-4">
+          <BrandMark size={38} />
           <div>
-            <p className="text-base font-bold leading-tight tracking-tight text-white">POS Algérie</p>
-            <p className="text-xs text-white/60">{t('adminShell.subtitle')}</p>
+            <p className="font-display text-lg font-bold leading-tight text-white">POS Algérie</p>
+            <p className="text-xs text-white/75">{t('adminShell.subtitle')}</p>
           </div>
         </div>
-        <nav className="flex flex-col gap-1">
+        <nav aria-label={t('adminShell.subtitle')} className="flex gap-1 overflow-x-auto p-1 lg:flex-col lg:overflow-visible">
           {visibleNav.map((item) => {
             const isActive = pathname === item.href;
             const Icon = item.icon;
@@ -99,11 +99,12 @@ export function AdminShell({ children }: { children: ReactNode }) {
               <Link
                 key={item.href}
                 href={item.href}
-                className={`flex items-center gap-3 rounded-xl px-4 py-3 text-base font-semibold transition ${
-                  isActive ? 'bg-white/15 text-white' : 'text-white/75 hover:bg-white/10 hover:text-white'
+                aria-current={isActive ? 'page' : undefined}
+                className={`flex min-h-11 shrink-0 items-center gap-2.5 rounded-lg border-s-2 px-3 text-sm font-semibold transition-colors ${
+                  isActive ? 'border-s-signal-500 bg-white/[0.14] text-white' : 'border-transparent text-white/75 hover:bg-white/10 hover:text-white'
                 }`}
               >
-                <Icon className={`h-5 w-5 shrink-0 ${isActive ? 'text-signal-400' : ''}`} />
+                <Icon className={`h-4 w-4 shrink-0 ${isActive ? 'text-signal-400' : ''}`} />
                 {t(`adminShell.nav.${item.labelKey}`)}
                 {item.labelKey === 'stock' && stockBadge > 0 && (
                   <span
@@ -117,26 +118,26 @@ export function AdminShell({ children }: { children: ReactNode }) {
             );
           })}
         </nav>
-        <div className="mt-auto pt-4">
-          <LanguageSwitcher className="!bg-white/10 !text-white hover:!bg-white/20" />
-        </div>
       </aside>
-      <div className="flex flex-1 flex-col print:block">
-        <header className="glass sticky top-0 z-20 flex items-center justify-between border-t-4 border-t-signal-500 print:hidden px-6 py-3">
+      <div className="flex min-w-0 flex-1 flex-col print:block">
+        <header className="sticky top-0 z-20 flex flex-wrap items-center justify-between gap-2 border-b border-neutral-200 bg-white px-4 py-2.5 sm:px-6 print:hidden">
           <div className="text-sm">
             <p className="font-medium text-neutral-900">{session?.name}</p>
-            <p className="text-xs text-neutral-400">{session ? t(`roles.${session.role}`) : ''}</p>
+            <p className="text-xs text-neutral-600">{session ? t(`roles.${session.role}`) : ''}</p>
           </div>
-          <button
-            onClick={logout}
-            className="flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-sm font-medium text-neutral-600 transition hover:bg-black/[0.05] hover:text-neutral-900"
-          >
-            <IconLogout className="h-4 w-4" />
-            {t('common.logout')}
-          </button>
+          <div className="flex items-center gap-2">
+            <LanguageSwitcher />
+            <button
+              onClick={logout}
+              className="flex min-h-11 items-center gap-1.5 rounded-lg px-3 text-sm font-medium text-neutral-600 transition hover:bg-black/[0.05] hover:text-neutral-900"
+            >
+              <IconLogout className="h-4 w-4" />
+              {t('common.logout')}
+            </button>
+          </div>
         </header>
         {session && <LicenseGate token={session.token} tenantId={session.tenantId} canActivate={session.role === 'store_admin' || session.role === 'super_admin'} />}
-        <main className="flex-1 p-8 print:p-0">
+        <main className="w-full max-w-[100rem] flex-1 self-center p-4 sm:p-6 xl:p-8 print:max-w-none print:p-0">
           {session && session.role !== 'cashier' && <AutomaticBrief key={JSON.stringify([session.tenantId, session.userId, session.role])} session={session} />}
           {children}
         </main>

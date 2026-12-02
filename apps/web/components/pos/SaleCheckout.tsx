@@ -41,6 +41,7 @@ export const SaleCheckout = forwardRef<SaleCheckoutHandle, Props>(function SaleC
   const [showCashModal, setShowCashModal] = useState(false);
   const [showCreditModal, setShowCreditModal] = useState(false);
   const [processingMethod, setProcessingMethod] = useState<SalePayment['method'] | null>(null);
+  const [cashError, setCashError] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   const totals = computeTotals(cartLines);
@@ -78,7 +79,8 @@ export const SaleCheckout = forwardRef<SaleCheckoutHandle, Props>(function SaleC
       setShowCreditModal(false);
       onSaleComplete({ number: sale.number, createdAtLocal: sale.createdAtLocal, lines: cartLines, totals, payments });
     } catch (err) {
-      setError(err instanceof Error ? err.message : t('saleCheckout.errorGeneric'));
+      if (payments[0]?.method === 'cash') setCashError(t('saleCheckout.errorGeneric'));
+      else setError(err instanceof Error ? err.message : t('saleCheckout.errorGeneric'));
     } finally {
       setProcessingMethod(null);
     }
@@ -90,6 +92,7 @@ export const SaleCheckout = forwardRef<SaleCheckoutHandle, Props>(function SaleC
   }
 
   async function handleCashConfirm(tenderedCents: number) {
+    setCashError(null);
     setProcessingMethod('cash');
     await finalize([
       {
@@ -123,8 +126,8 @@ export const SaleCheckout = forwardRef<SaleCheckoutHandle, Props>(function SaleC
   }));
 
   return (
-    <div className="flex shrink-0 flex-col gap-3 border-t border-neutral-200 bg-neutral-50 p-4">
-      <div className="panel-dark flex flex-col gap-1 rounded-2xl p-4">
+    <div className="flex shrink-0 flex-col gap-3 border-t border-brand-900 bg-brand-950 p-4 text-white lg:p-5">
+      <div className="flex flex-col gap-1">
         <div className="flex flex-wrap items-baseline justify-between gap-x-3 text-sm text-white/80">
           <span>{t('common.subtotal')}</span>
           <span>{formatDZD(totals.subtotalCents)}</span>
@@ -139,7 +142,7 @@ export const SaleCheckout = forwardRef<SaleCheckoutHandle, Props>(function SaleC
           <span>{t('common.tax')}</span>
           <span>{formatDZD(totals.taxTotalCents)}</span>
         </div>
-        <div className="mt-2 flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1 border-t border-white/20 pt-3 font-display text-3xl font-bold tracking-tight text-white">
+        <div className="mt-2 flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1 border-t border-dashed border-white/[0.35] pt-2 font-display text-4xl font-bold tracking-tight text-white">
           <span className="font-sans text-base font-medium text-signal-300">{t('common.total')}</span>
           <span className="ms-auto tabular-nums [overflow-wrap:anywhere]">{formatDZD(totals.grandTotalCents)}</span>
         </div>
@@ -155,7 +158,7 @@ export const SaleCheckout = forwardRef<SaleCheckoutHandle, Props>(function SaleC
         <button
           disabled={isBusy || cartLines.length === 0}
           onClick={() => setShowCashModal(true)}
-          className="flex items-center justify-center gap-2 rounded-2xl bg-signal-500 py-4 text-lg font-bold text-ink transition hover:bg-signal-400 disabled:cursor-not-allowed disabled:opacity-30"
+          className="flex items-center justify-center gap-2 rounded-lg bg-signal-500 py-3 text-lg font-bold text-ink transition hover:bg-signal-400 disabled:cursor-not-allowed focus-visible:outline-white disabled:opacity-30"
         >
           <IconBanknote className="h-6 w-6" />
           {t('saleCheckout.cash')}
@@ -165,20 +168,20 @@ export const SaleCheckout = forwardRef<SaleCheckoutHandle, Props>(function SaleC
         <button
           disabled={isBusy || cartLines.length === 0}
           onClick={handleCib}
-          className="flex flex-wrap items-center justify-center gap-2 rounded-xl border border-neutral-200 bg-white px-2 py-3 text-sm font-semibold text-brand-700 transition hover:bg-brand-50 disabled:cursor-not-allowed disabled:opacity-40"
+          className="flex flex-wrap items-center justify-center gap-2 rounded-lg border border-white/30 bg-white/5 px-2 py-3 text-sm font-semibold text-white transition-colors hover:bg-white/[0.15] disabled:cursor-not-allowed focus-visible:outline-white disabled:opacity-40"
         >
           <IconCreditCard className="h-5 w-5" />
           {processingMethod === 'cib' ? t('saleCheckout.processing') : 'CIB / Edahabia'}
-          <kbd className="rounded bg-neutral-100 px-1.5 py-0.5 text-[10px] font-semibold text-neutral-500">F3</kbd>
+          <kbd className="rounded border border-white/20 px-1.5 py-0.5 text-[10px] font-semibold text-white/90">F3</kbd>
         </button>
         <button
           disabled={isBusy || cartLines.length === 0}
           onClick={() => setShowCreditModal(true)}
-          className="flex flex-wrap items-center justify-center gap-2 rounded-xl border border-neutral-200 bg-white px-2 py-3 text-sm font-semibold text-brand-700 transition hover:bg-brand-50 disabled:cursor-not-allowed disabled:opacity-40"
+          className="flex flex-wrap items-center justify-center gap-2 rounded-lg border border-white/30 bg-white/5 px-2 py-3 text-sm font-semibold text-white transition-colors hover:bg-white/[0.15] disabled:cursor-not-allowed focus-visible:outline-white disabled:opacity-40"
         >
           <IconWallet className="h-5 w-5" />
           {t('saleCheckout.credit')}
-          <kbd className="rounded bg-neutral-100 px-1.5 py-0.5 text-[10px] font-semibold text-neutral-500">F4</kbd>
+          <kbd className="rounded border border-white/20 px-1.5 py-0.5 text-[10px] font-semibold text-white/90">F4</kbd>
         </button>
         </div>
       </div>
@@ -187,7 +190,8 @@ export const SaleCheckout = forwardRef<SaleCheckoutHandle, Props>(function SaleC
         <CashPaymentModal
           totalCents={totals.grandTotalCents}
           submitting={processingMethod === 'cash'}
-          onCancel={() => setShowCashModal(false)}
+          error={cashError}
+          onCancel={() => { setCashError(null); setShowCashModal(false); }}
           onConfirm={handleCashConfirm}
         />
       )}

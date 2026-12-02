@@ -100,24 +100,25 @@ export default function ProductsPage() {
 
   return (
     <div className="flex flex-col gap-4">
-      <div className="flex items-center justify-between">
-        <h1 className="text-lg font-semibold tracking-tight text-neutral-900">{t('products.title')}</h1>
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <h1 className="font-display text-3xl font-bold text-neutral-900 sm:text-4xl">{t('products.title')}</h1>
         <button
           onClick={() => setEditing('new')}
-          className="flex items-center gap-1.5 rounded-lg bg-brand-600 px-4 py-2 text-sm font-medium text-white transition hover:bg-brand-700"
+          className="flex min-h-11 items-center gap-2 rounded-lg bg-brand-700 px-4 text-sm font-semibold text-white transition-colors hover:bg-brand-800"
         >
           <IconPlus className="h-4 w-4" />
           {t('products.newProduct')}
         </button>
       </div>
 
-      <div className="relative max-w-sm">
+      <div className="relative w-full max-w-md">
         <IconSearch className="pointer-events-none absolute start-3 top-1/2 h-4 w-4 -translate-y-1/2 text-neutral-400" />
         <input
           value={search}
           onChange={(e) => setSearch(e.target.value)}
           placeholder={t('products.searchPlaceholder')}
-          className="w-full rounded-lg border border-neutral-300 py-2 ps-9 pe-3 text-sm text-neutral-900 placeholder:text-neutral-400 focus:border-brand-500"
+          aria-label={t('products.searchPlaceholder')}
+          className="min-h-11 w-full rounded-lg border border-neutral-300 bg-white ps-10 pe-3 text-base text-neutral-900 placeholder:text-neutral-600 focus:border-brand-700"
         />
       </div>
 
@@ -165,19 +166,19 @@ export default function ProductsPage() {
         </div>
       )}
 
-      <div className="overflow-x-auto rounded-xl bg-white shadow-card">
+      <div role="region" aria-label={t('products.title')} tabIndex={0} className="overflow-x-auto rounded-xl border border-neutral-200 bg-white">
         <table className="w-full text-sm">
-          <thead className="border-b border-neutral-200 bg-neutral-50 text-start text-xs font-medium text-neutral-500">
+          <thead className="border-b border-neutral-200 bg-brand-50 text-start text-xs font-medium text-brand-900">
             <tr>
-              <th className="px-4 py-3"></th>
-              <th className="px-4 py-3">{t('products.tableProduct')}</th>
-              <th className="px-4 py-3">{t('products.tableSku')}</th>
-              <th className="px-4 py-3">{t('products.tableBarcode')}</th>
-              <th className="px-4 py-3">{t('products.tableCategory')}</th>
-              <th className="px-4 py-3">{t('products.tablePrice')}</th>
-              <th className="px-4 py-3">{t('products.tableTax')}</th>
-              <th className="px-4 py-3">{t('products.tableStatus')}</th>
-              <th className="px-4 py-3"></th>
+              <th scope="col" className="px-4 py-3 text-start"></th>
+              <th scope="col" className="px-4 py-3 text-start">{t('products.tableProduct')}</th>
+              <th scope="col" className="px-4 py-3 text-start">{t('products.tableSku')}</th>
+              <th scope="col" className="px-4 py-3 text-start">{t('products.tableBarcode')}</th>
+              <th scope="col" className="px-4 py-3 text-start">{t('products.tableCategory')}</th>
+              <th scope="col" className="px-4 py-3 text-end">{t('products.tablePrice')}</th>
+              <th scope="col" className="px-4 py-3 text-start">{t('products.tableTax')}</th>
+              <th scope="col" className="px-4 py-3 text-start">{t('products.tableStatus')}</th>
+              <th scope="col" className="px-4 py-3 text-start"></th>
             </tr>
           </thead>
           <tbody>
@@ -204,7 +205,7 @@ export default function ProductsPage() {
                 <td className="px-4 py-2.5 font-mono text-xs text-neutral-500">{p.sku}</td>
                 <td className="px-4 py-2.5 font-mono text-xs text-neutral-500">{p.barcode ?? '—'}</td>
                 <td className="px-4 py-2.5 text-neutral-600">{p.category ?? '—'}</td>
-                <td className="px-4 py-2.5 font-medium text-neutral-900">{formatDZD(p.sellingPriceCents)}</td>
+                <td className="px-4 py-2.5 whitespace-nowrap text-end font-semibold tabular-nums text-brand-900">{formatDZD(p.sellingPriceCents)}</td>
                 <td className="px-4 py-2.5 text-neutral-600">{p.taxRate}%</td>
                 <td className="px-4 py-2.5">
                   <span className="inline-flex items-center gap-1.5 text-xs font-medium text-neutral-600">

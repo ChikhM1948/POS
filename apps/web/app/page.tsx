@@ -25,7 +25,7 @@ import { useBranding, useLoadBranding } from '../lib/branding';
 import { LanguageSwitcher } from '../components/LanguageSwitcher';
 import { useTranslation } from '../lib/i18n/LanguageContext';
 import { formatCurrency } from '../lib/format';
-import { IconBarcode, IconCart, IconImageOff, IconLogout, IconMinus, IconPlus, IconTrash, IconX } from '../components/icons';
+import { IconBarcode, IconCart, IconLogout, IconMinus, IconPlus, IconTrash, IconX } from '../components/icons';
 import type { SaleLine } from '@pos-dz/shared';
 
 // Valeurs internes fixes (pas des libellés affichés) : ALL_CATEGORIES sert de sentinelle pour "pas
@@ -33,6 +33,8 @@ import type { SaleLine } from '@pos-dz/shared';
 // pour leur affichage traduit.
 const ALL_CATEGORIES = '__all__';
 const UNCATEGORIZED = '__uncategorized__';
+const OPEN_MODAL = 'dialog[open], .fixed.inset-0.z-50';
+const EMPTY_PRODUCTS: LocalProduct[] = [];
 
 export default function PosPage() {
   const { t, locale } = useTranslation();
@@ -52,6 +54,8 @@ export default function PosPage() {
     setSessionRestored(true);
   }, []);
   const [cart, setCart] = useState<SaleLine[]>([]);
+  const [clearedCart, setClearedCart] = useState<SaleLine[] | null>(null);
+  const [catalogSync, setCatalogSync] = useState<{ session: Session; success: boolean } | null>(null);
   const [lastSale, setLastSale] = useState<CompletedSale | null>(null);
   const [selectedCategory, setSelectedCategory] = useState(ALL_CATEGORIES);
   const [query, setQuery] = useState('');
@@ -77,13 +81,32 @@ export default function PosPage() {
 
   useEffect(() => {
     if (!db || !deviceId || !session || !(session.syncEnabled || LOCAL_MODE)) return;
-    const engine = new SyncEngine(db, session.tenantId, deviceId, session.token, purchasePriceCacheScope(session));
+    const engine = new SyncEngine(db, session.tenantId, deviceId, session.token, purchasePriceCacheScope(session), (success) => {
+      setCatalogSync({ session, success });
+    });
     engine.start();
     return () => engine.stop();
   }, [db, deviceId, session]);
 
   const heldCount = useLiveQuery(() => (db ? db.heldCarts.count() : Promise.resolve(0)), [db]) ?? 0;
-  const products = useLiveQuery(() => (db ? db.products.toArray() : Promise.resolve<LocalProduct[]>([])), [db]) ?? [];
+  const catalog = useLiveQuery(async () => {
+    if (!db) return;
+    try {
+      return { products: await db.products.toArray() };
+    } catch {
+      return { error: true };
+    }
+  }, [db]);
+  const products = catalog?.products ?? EMPTY_PRODUCTS;
+  const syncResult = catalogSync?.session === session ? catalogSync?.success : undefined;
+  const catalogMessage = !catalog ? t('common.loading')
+    : catalog.error ? t('pos.catalogReadFailed')
+    : products.length > 0 ? t('pos.noSearchResults')
+    : (session?.syncEnabled || LOCAL_MODE) && syncResult !== true
+      ? t(syncResult === false ? 'pos.catalogSyncFailed' : 'pos.catalogSyncing')
+      : t('pos.noProductsSynced');
+  const showProductCount = !!catalog && !catalog.error &&
+    (products.length > 0 || !(session?.syncEnabled || LOCAL_MODE) || syncResult === true);
   const priceScope = useLiveQuery(() => db?.meta.get('purchasePriceScope'), [db]);
   const canViewPurchasePrice = session?.canViewPurchasePrice === true && priceScope?.value === purchasePriceCacheScope(session);
 
@@ -103,7 +126,7 @@ export default function PosPage() {
       if (!input || e.ctrlKey || e.altKey || e.metaKey) return;
       const target = e.target as HTMLElement | null;
       const typingElsewhere = target && target !== input && /^(INPUT|TEXTAREA|SELECT)$/.test(target.tagName);
-      if (typingElsewhere || document.querySelector('.fixed.inset-0.z-50')) return;
+      if (typingElsewhere || document.querySelector(OPEN_MODAL)) return;
       const digit = /^(?:Digit|Numpad)(\d)$/.exec(e.code)?.[1];
       if (!digit && !(e.key.length === 1 && target !== input)) return;
       if (digit) {
@@ -144,6 +167,7 @@ export default function PosPage() {
       setWeighTarget({ product, replace: false });
       return;
     }
+    setClearedCart(null);
     const addQty = weightQty ?? 1;
     const unitPriceCents = effectivePriceCents(product);
     setSelectedLineId(product.id);
@@ -242,6 +266,7 @@ export default function PosPage() {
       if (current.length > 0) await db.heldCarts.add({ lines: current, heldAt: new Date().toISOString() });
     });
     if (current.length > 0) flash(t('hold.swapped'));
+    setClearedCart(null);
     setCart(held.lines);
     setSelectedLineId(held.lines[held.lines.length - 1]?.productId ?? null);
     setShowHeld(false);
@@ -264,13 +289,26 @@ export default function PosPage() {
     else if (item.bottom > bounds.bottom) scroller.scrollTop += Math.min(item.bottom - bounds.bottom, item.top - bounds.top);
   }, [activeLineId, cart.length]);
 
+  const clearCart = useCallback(() => {
+    if (cart.length === 0) return;
+    setClearedCart(cart);
+    setCart([]);
+    scanInputRef.current?.focus();
+  }, [cart]);
+
+  useEffect(() => {
+    if (!clearedCart) return;
+    const timer = setTimeout(() => setClearedCart(null), 10_000);
+    return () => clearTimeout(timer);
+  }, [clearedCart]);
+
   // Mode clavier : F1 scan · F2 espèces · F3 CIB · F4 crédit · F5 attente · F6 paniers en attente ·
   // F7 remise · F8 vider · ↑/↓ ligne · +/− quantité · Suppr retirer (champ de saisie vide).
   // Ignoré quand un modal est ouvert (chacun gère ses propres touches).
   useEffect(() => {
     if (!session) return;
     function onKeyDown(e: KeyboardEvent) {
-      if (e.ctrlKey || e.altKey || e.metaKey || document.querySelector('.fixed.inset-0.z-50')) return;
+      if (e.ctrlKey || e.altKey || e.metaKey || document.querySelector(OPEN_MODAL)) return;
       const input = scanInputRef.current;
       const target = e.target as HTMLElement | null;
       const typingElsewhere = !!target && target !== input && /^(INPUT|TEXTAREA|SELECT)$/.test(target.tagName);
@@ -283,7 +321,7 @@ export default function PosPage() {
         F5: () => void holdCurrentCart(),
         F6: () => setShowHeld(true),
         F7: () => activeLineId && setDiscountTrigger((d) => ({ productId: activeLineId, n: d.n + 1 })),
-        F8: () => setCart([]),
+        F8: clearCart,
       };
       if (fKey[e.key]) {
         if (typingElsewhere && e.key !== 'F1') return;
@@ -306,7 +344,7 @@ export default function PosPage() {
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [session, cart, activeLineId, holdCurrentCart]);
+  }, [session, cart, activeLineId, holdCurrentCart, clearCart]);
 
   function handleSaleComplete(sale: CompletedSale) {
     setLastSale(sale);
@@ -324,25 +362,25 @@ export default function PosPage() {
     <div className="flex min-h-dvh flex-col bg-neutral-50 lg:h-dvh lg:overflow-hidden">
       <OfflineBanner localMode={LOCAL_MODE || !session.syncEnabled} />
       <LicenseGate token={session.token} tenantId={session.tenantId} canActivate={false} />
-      <header className="glass relative z-10 flex shrink-0 flex-wrap items-center justify-between gap-3 border-t-4 border-t-signal-500 px-4 py-3 lg:px-6">
+      <header className="relative z-10 flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-neutral-200 bg-white px-4 py-2.5 lg:px-6">
         <div className="flex items-center gap-3">
-          <BrandMark size={46} />
+          <BrandMark size={40} />
           <div>
-            <h1 className="text-lg font-bold leading-tight text-neutral-900">{t('pos.title')}</h1>
+            <h1 className="font-display text-xl font-bold leading-tight text-neutral-900">{t('pos.title')}</h1>
             <p className="text-xs text-neutral-500">{session.cashierName}</p>
           </div>
         </div>
         <div className="flex flex-wrap items-center gap-1 text-sm sm:gap-2">
           <button
             onClick={() => setShowHeld(true)}
-            className="flex items-center gap-1.5 rounded-xl px-4 py-3 text-base font-semibold text-neutral-700 transition hover:bg-brand-50 hover:text-brand-800"
+            className="flex items-center gap-1.5 min-h-11 rounded-lg px-3 text-sm font-semibold text-neutral-700 transition hover:bg-brand-50 hover:text-brand-800"
           >
             {t('hold.title')}
             {heldCount > 0 && <span className="rounded-md bg-amber-100 px-1.5 py-0.5 text-xs font-semibold tabular-nums text-amber-800">{heldCount}</span>}
             <kbd className="rounded bg-neutral-100 px-1.5 py-0.5 text-[10px] font-semibold text-neutral-500">F6</kbd>
           </button>
           <LanguageSwitcher />
-          <button onClick={() => setShowAccountSettings(true)} className="rounded-xl px-4 py-3 text-base font-semibold text-neutral-700 hover:bg-brand-50">
+          <button onClick={() => setShowAccountSettings(true)} className="min-h-11 rounded-lg px-3 text-sm font-semibold text-neutral-700 hover:bg-brand-50">
             {t('settings.title')}
           </button>
           <a
@@ -352,7 +390,7 @@ export default function PosPage() {
             {t('pos.backoffice')}
           </a>
           <button
-            onClick={() => setSession(null)}
+            onClick={() => { setClearedCart(null); setSession(null); }}
             className="flex items-center gap-1.5 rounded-xl px-4 py-3 text-base font-semibold text-neutral-700 transition hover:bg-brand-50 hover:text-brand-800"
           >
             <IconLogout className="h-4 w-4" />
@@ -363,7 +401,7 @@ export default function PosPage() {
 
       <main className="grid min-h-0 flex-1 grid-cols-1 lg:grid-cols-[minmax(0,1fr)_minmax(380px,42%)] lg:overflow-hidden xl:grid-cols-[minmax(0,1fr)_460px] 2xl:grid-cols-[minmax(0,1fr)_500px]">
         <section aria-label={t('pos.searchPlaceholder')} className="flex min-h-0 min-w-0 flex-col lg:overflow-hidden">
-          <div className="glass relative z-[1] flex shrink-0 flex-col gap-3 px-4 py-4 lg:px-6">
+          <div className="relative z-[1] flex shrink-0 flex-col gap-2 border-b border-neutral-200 bg-white px-4 pt-4 lg:px-6 lg:pt-5">
             <form onSubmit={handleScanSubmit} className="relative">
               <IconBarcode className="pointer-events-none absolute start-5 top-1/2 h-6 w-6 -translate-y-1/2 text-brand-500" />
               <input
@@ -373,8 +411,11 @@ export default function PosPage() {
                 onChange={(e) => setQuery(e.target.value)}
                 placeholder={t('pos.searchPlaceholder')}
                 aria-label={t('pos.searchPlaceholder')}
-                className="w-full rounded-2xl border-2 border-neutral-200 bg-white py-4 ps-14 pe-14 text-lg shadow-card text-neutral-900 placeholder:text-neutral-500 focus:border-brand-500"
+                className="w-full rounded-xl border border-brand-300 bg-brand-50/60 py-3.5 ps-14 pe-14 text-base text-neutral-900 placeholder:text-neutral-600 focus:border-brand-700 focus:bg-white"
               />
+              {!query && (
+                <kbd aria-hidden className="pointer-events-none absolute end-3 top-1/2 hidden -translate-y-1/2 rounded border border-brand-200 bg-white px-2 py-1 text-xs font-semibold text-brand-800 sm:block">F1</kbd>
+              )}
               {query && (
                 <button type="button" onClick={() => { setQuery(''); setScanFeedback(null); scanInputRef.current?.focus(); }} aria-label={t('pos.clearSearch')} className="absolute end-2 top-1/2 flex h-11 w-11 -translate-y-1/2 items-center justify-center rounded-xl text-neutral-500 hover:bg-neutral-100">
                   <IconX className="h-5 w-5" />
@@ -382,16 +423,16 @@ export default function PosPage() {
               )}
             </form>
             {scanFeedback && <p role="status" className="text-sm font-medium text-red-600">{scanFeedback}</p>}
-            <div className="flex gap-2 overflow-x-auto p-1 scrollbar-thin">
+            <div className="flex gap-1 overflow-x-auto px-1 pt-1 scrollbar-thin">
               {categories.map((cat) => (
                 <button
                   key={cat}
                   onClick={() => setSelectedCategory(cat)}
                   aria-pressed={selectedCategory === cat}
-                  className={`shrink-0 rounded-full px-5 py-2.5 text-base font-semibold transition ${
+                  className={`min-h-11 shrink-0 rounded-t-md border-b-2 px-3 text-sm font-semibold transition-colors ${
                     selectedCategory === cat
-                      ? 'bg-brand-600 text-white'
-                      : 'bg-white text-neutral-700 shadow-card hover:bg-brand-50'
+                      ? 'border-brand-700 bg-brand-50 text-brand-800'
+                      : 'border-transparent text-neutral-700 hover:bg-brand-50'
                   }`}
                 >
                   {cat === ALL_CATEGORIES ? t('pos.categoryAll') : cat === UNCATEGORIZED ? t('pos.categoryOther') : cat}
@@ -400,56 +441,56 @@ export default function PosPage() {
             </div>
           </div>
 
-          <div className="max-h-[55dvh] min-h-0 flex-1 overflow-y-auto bg-neutral-100 p-4 scrollbar-thin lg:max-h-none lg:p-6">
+          <div className="max-h-[55dvh] min-h-0 flex-1 overflow-y-auto bg-neutral-100 p-4 scrollbar-thin lg:max-h-none lg:px-6 lg:py-4">
             <div className="mb-3 flex flex-wrap items-center justify-between gap-2 text-sm text-neutral-600">
-              <p role="status">{t('pos.results', { n: filteredProducts.length })}</p>
+              {showProductCount && <p role="status">{t('pos.results', { n: filteredProducts.length })}</p>}
               {(query || selectedCategory !== ALL_CATEGORIES) && (
                 <button onClick={() => { setQuery(''); setSelectedCategory(ALL_CATEGORIES); setScanFeedback(null); scanInputRef.current?.focus(); }} className="min-h-11 rounded-lg px-2 font-semibold text-brand-700 hover:bg-brand-50">{t('pos.resetFilters')}</button>
               )}
             </div>
-            <div className="grid grid-cols-[repeat(auto-fill,minmax(min(100%,180px),1fr))] items-stretch gap-4">
+            <div className="grid grid-cols-[repeat(auto-fill,minmax(min(100%,154px),1fr))] items-stretch gap-3">
               {filteredProducts.map((product) => (
                 <button
                   key={product.id}
                   onClick={() => addToCart(product)}
                   aria-label={t('pos.addProduct', { name: locale === 'ar' ? product.nameAr || product.nameFr : product.nameFr })}
-                  className={`group relative flex min-w-0 flex-col overflow-hidden rounded-2xl border-2 bg-white text-start transition-colors hover:border-brand-400 focus-visible:ring-2 focus-visible:ring-brand-500 focus-visible:ring-offset-2 ${cartQuantities.has(product.id) ? 'border-brand-500' : 'border-transparent shadow-card'}`}
+                  className={`group flex min-w-0 flex-col rounded-xl border text-start transition-colors hover:border-brand-500 focus-visible:ring-2 focus-visible:ring-brand-700 focus-visible:ring-offset-2 ${cartQuantities.has(product.id) ? 'border-brand-600 bg-brand-50/40' : 'border-neutral-200 bg-white'}`}
                 >
-                  <div className="relative flex h-28 w-full shrink-0 items-center justify-center overflow-hidden bg-brand-50">
-                    {product.imageUrl ? (
-                      // eslint-disable-next-line @next/next/no-img-element
-                      <img src={product.imageUrl} alt="" className="h-full w-full object-contain" />
-                    ) : (
-                      <IconImageOff className="h-9 w-9 text-brand-300" />
-                    )}
-                    <span aria-hidden className="absolute end-2 top-2 flex h-9 w-9 items-center justify-center rounded-full bg-white text-brand-700 shadow-card"><IconPlus className="h-5 w-5" /></span>
-                    {cartQuantities.has(product.id) && <span className="absolute inset-x-0 bottom-0 bg-brand-700 px-2 py-1 text-center text-xs font-semibold text-white">{t('pos.inCart', { n: cartQuantities.get(product.id)! })}{product.soldByWeight ? ` · ${product.unit}` : ''}</span>}
-                  </div>
+                  {product.imageUrl && (
+                    <div className="flex h-28 w-full shrink-0 items-center justify-center overflow-hidden rounded-t-xl border-b border-neutral-100 bg-neutral-50 p-2">
+                      {/* eslint-disable-next-line @next/next/no-img-element */}
+                      <img src={product.imageUrl} alt="" className="h-full w-full object-contain" loading="lazy" />
+                    </div>
+                  )}
                   <div className="flex w-full min-w-0 flex-1 flex-col gap-1.5 p-3">
                     {product.category && (
-                      <span className="max-w-full w-fit rounded-full bg-brand-50 px-2 py-0.5 text-xs font-medium text-brand-700 [overflow-wrap:anywhere]">
+                      <span className="max-w-full text-xs font-medium text-neutral-600 [overflow-wrap:anywhere]">
                         {product.category}
                       </span>
                     )}
                     <ProductName nameFr={product.nameFr} nameAr={product.nameAr} locale={locale} />
                     <ExpiryBadge nearestExpiry={product.nearestExpiry} />
-                    <p className="mt-auto flex flex-wrap items-baseline gap-x-2 gap-y-1 pt-2 font-display text-xl font-bold tabular-nums text-brand-700">
-                      {formatDZD(effectivePriceCents(product))}
-                      {product.soldByWeight && <span className="text-xs font-normal text-neutral-500">/ {product.unit}</span>}
-                      {isPromoActive(product) && (
-                        <>
-                          <span className="text-xs font-normal text-neutral-400 line-through">{formatDZD(product.sellingPriceCents)}</span>
-                          <span className="rounded bg-red-100 px-1.5 py-0.5 text-xs font-semibold text-red-700">{t('pos.promoBadge')}</span>
-                        </>
-                      )}
-                    </p>
+                    <div className="mt-auto flex items-end justify-between gap-2 border-t border-neutral-200 pt-2">
+                      <p className="flex min-w-0 flex-wrap items-baseline gap-x-2 gap-y-1 font-display text-lg font-bold tabular-nums text-brand-800 [overflow-wrap:anywhere]">
+                        {formatDZD(effectivePriceCents(product))}
+                        {product.soldByWeight && <span className="text-xs font-normal text-neutral-500">/ {product.unit}</span>}
+                        {isPromoActive(product) && (
+                          <>
+                            <span className="text-xs font-normal text-neutral-600 line-through">{formatDZD(product.sellingPriceCents)}</span>
+                            <span className="rounded bg-red-100 px-1.5 py-0.5 text-xs font-semibold text-red-700">{t('pos.promoBadge')}</span>
+                          </>
+                        )}
+                      </p>
+                      <IconPlus aria-hidden className="h-5 w-5 shrink-0 text-brand-700 group-hover:text-brand-900" />
+                    </div>
+                    {cartQuantities.has(product.id) && <span className="text-xs font-semibold text-brand-700">{t('pos.inCart', { n: cartQuantities.get(product.id)! })}{product.soldByWeight ? ` · ${product.unit}` : ''}</span>}
                     <PurchasePrice allowed={canViewPurchasePrice} cents={product.costPriceCents} locale={locale} unit={product.soldByWeight ? product.unit : undefined} />
                   </div>
                 </button>
               ))}
               {filteredProducts.length === 0 && (
-                <p className="col-span-full rounded-xl border border-dashed border-neutral-300 bg-white p-6 text-center text-sm text-neutral-500">
-                  {products.length === 0 ? t('pos.noProductsSynced') : t('pos.noSearchResults')}
+                <p role="status" className="col-span-full rounded-xl border border-dashed border-neutral-300 bg-white p-6 text-center text-sm text-neutral-500">
+                  {catalogMessage}
                 </p>
               )}
             </div>
@@ -457,9 +498,9 @@ export default function PosPage() {
         </section>
 
         <section aria-labelledby="cart-title" className="flex min-h-0 min-w-0 flex-col border-t border-neutral-200 bg-white lg:overflow-hidden lg:border-s lg:border-t-0">
-          <div className="flex shrink-0 flex-wrap items-center gap-2 border-b border-neutral-200 px-4 py-3">
+          <div className="flex shrink-0 flex-wrap items-center gap-2 border-b border-neutral-200 px-4 py-3 lg:px-5">
             <IconCart className="h-5 w-5 text-brand-600" />
-            <h2 id="cart-title" className="text-base font-bold text-neutral-900">
+            <h2 id="cart-title" className="font-display text-lg font-bold text-neutral-900">
               {t('pos.cart.title')}
             </h2>
             {cart.length > 0 && (
@@ -476,7 +517,7 @@ export default function PosPage() {
                   {t('hold.button')} <kbd className="ms-1 rounded bg-neutral-100 px-1 text-[10px]">F5</kbd>
                 </button>
                 <button
-                  onClick={() => setCart([])}
+                  onClick={clearCart}
                   className="rounded-lg px-3 py-2 text-sm font-semibold text-neutral-600 transition hover:bg-red-50 hover:text-red-600"
                 >
                   {t('pos.cart.clear')} <kbd className="ms-1 rounded bg-neutral-100 px-1 text-[10px]">F8</kbd>
@@ -485,10 +526,26 @@ export default function PosPage() {
             )}
           </div>
 
+          {clearedCart && cart.length === 0 && (
+            <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-neutral-200 bg-brand-50 px-4 py-2">
+              <span role="status" className="text-sm text-neutral-800">{t('pos.cart.cleared')}</span>
+              <button
+                onClick={() => {
+                  setCart(clearedCart);
+                  setClearedCart(null);
+                  scanInputRef.current?.focus();
+                }}
+                className="min-h-11 rounded-lg px-2 text-sm font-semibold text-brand-800 hover:bg-brand-100"
+              >
+                {t('pos.cart.undoClear')}
+              </button>
+            </div>
+          )}
+
           <div className="min-h-0 flex-1 lg:overflow-y-auto scrollbar-thin">
             {cart.length === 0 ? (
               <div className="flex h-full flex-col items-center justify-center gap-3 p-8 text-center">
-                <span className="flex h-20 w-20 items-center justify-center rounded-full bg-brand-50"><IconCart className="h-10 w-10 text-brand-400" /></span>
+                <IconCart aria-hidden className="h-10 w-10 text-brand-600" />
                 <p className="max-w-[18rem] text-base text-neutral-500">{t('pos.cart.empty')}</p>
               </div>
             ) : (
@@ -581,7 +638,7 @@ export default function PosPage() {
       </main>
 
       {showLegend && (
-        <footer className="glass flex shrink-0 flex-wrap items-center gap-x-4 gap-y-1 px-6 py-1.5 text-xs text-neutral-500">
+        <footer className="flex shrink-0 flex-wrap items-center gap-x-4 gap-y-1 border-t border-neutral-200 bg-white px-4 py-2 text-xs text-neutral-600 lg:px-6">
           {([
             ['F1', 'shortcuts.scan'], ['F2', 'shortcuts.cash'], ['F3', 'shortcuts.cib'], ['F4', 'shortcuts.credit'],
             ['F5', 'shortcuts.hold'], ['F6', 'shortcuts.recall'], ['F7', 'shortcuts.discount'], ['F8', 'shortcuts.clear'],
@@ -593,18 +650,18 @@ export default function PosPage() {
             </span>
           ))}
           <span className="ms-auto text-neutral-400">Developed by DevLab</span>
-          <button onClick={() => setShowLegend(false)} className=" text-neutral-400 hover:text-neutral-700" aria-label={t('shortcuts.toggle')}>
+          <button onClick={() => setShowLegend(false)} className="grid h-6 w-6 place-items-center rounded text-base text-neutral-600 hover:bg-neutral-100" aria-label={t('shortcuts.toggle')}>
             ×
           </button>
         </footer>
       )}
       {!showLegend && (
-        <span className="absolute bottom-2 start-3 text-xs text-neutral-400">Developed by DevLab</span>
-      )}
-      {!showLegend && (
-        <button onClick={() => setShowLegend(true)} className="absolute bottom-2 end-2 rounded-md bg-white px-2 py-1 text-xs text-neutral-500 shadow-sm ring-1 ring-neutral-200 hover:text-neutral-800">
-          {t('shortcuts.title')}
-        </button>
+        <footer className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-t border-neutral-200 bg-white px-4 py-1 text-xs text-neutral-600 lg:px-6">
+          <span>Developed by DevLab</span>
+          <button onClick={() => setShowLegend(true)} className="min-h-8 rounded-md px-2 font-semibold hover:bg-brand-50 hover:text-brand-800">
+            {t('shortcuts.title')}
+          </button>
+        </footer>
       )}
 
       {showHeld && db && (

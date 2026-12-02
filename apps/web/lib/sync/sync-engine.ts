@@ -38,6 +38,7 @@ export class SyncEngine {
     private deviceId: string,
     private token: string,
     private purchasePriceScope: string,
+    private onCatalogSync?: (success: boolean) => void,
   ) {}
 
   start() {
@@ -62,11 +63,18 @@ export class SyncEngine {
     if (this.syncing || this.stopped) return;
     this.syncing = true;
     try {
-      if (!(await isApiReachable())) return;
+      if (!(await isApiReachable())) {
+        if (!this.stopped) this.onCatalogSync?.(false);
+        return;
+      }
       if (this.stopped) return;
       await this.pushPending();
       if (this.stopped) return;
-      await this.pullChanges();
+      const success = await this.pullChanges();
+      if (!this.stopped) this.onCatalogSync?.(success);
+    } catch (error) {
+      if (!this.onCatalogSync) throw error;
+      if (!this.stopped) this.onCatalogSync(false);
     } finally {
       this.syncing = false;
     }
@@ -110,7 +118,7 @@ export class SyncEngine {
     if (pending.length === PUSH_BATCH_SIZE) await this.pushPending();
   }
 
-  private async pullChanges(): Promise<void> {
+  private async pullChanges(): Promise<boolean> {
     // La base locale est liée à l'appareil, pas au commerce : si ce poste a servi à un autre tenant,
     // son catalogue et son curseur `lastSyncedAt` (donc le `since` du pull) ne valent rien pour celui-ci.
     // On repart de zéro, sinon les produits plus anciens que ce curseur n'arrivent jamais.
@@ -134,10 +142,10 @@ export class SyncEngine {
       `${API_BASE_URL}/sync/pull?tenantId=${this.tenantId}&since=${encodeURIComponent(since)}`,
       { headers: { Authorization: `Bearer ${this.token}` } },
     );
-    if (!res.ok) return;
+    if (!res.ok) return false;
 
     const { products, customers, deletedProductIds, serverTime } = await res.json();
-    if (this.stopped) return;
+    if (this.stopped) return false;
 
     await this.db.transaction('rw', this.db.products, this.db.customers, this.db.meta, async () => {
       if (this.firstPull) await this.db.products.clear();
@@ -177,5 +185,6 @@ export class SyncEngine {
       await this.db.meta.put({ key: 'purchasePriceScope', value: this.purchasePriceScope });
     });
     this.firstPull = false;
+    return true;
   }
 }
