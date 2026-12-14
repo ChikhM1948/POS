@@ -14,13 +14,14 @@ export interface CompletedSale {
 }
 
 interface Props {
+  kitchenStatus?: React.ReactNode;
   sale: CompletedSale;
   tenantBranding: { nameFr: string; nameAr?: string; logoUrl?: string; header?: string; footer?: string };
   onClose: () => void;
 }
 
 /** Reçu affiché à l'écran après paiement — confirmation visuelle + trace imprimable sur imprimante classique. */
-export function Receipt({ sale, tenantBranding, onClose }: Props) {
+export function Receipt({ kitchenStatus, sale, tenantBranding, onClose }: Props) {
   const { t, locale } = useTranslation();
   const formatDZD = (cents: number) => formatCurrency(cents, locale);
   const payment = sale.payments[0];
@@ -44,6 +45,7 @@ export function Receipt({ sale, tenantBranding, onClose }: Props) {
           </div>
         </div>
 
+        {kitchenStatus}
         <div className="receipt-print overflow-y-auto px-6 py-5 text-neutral-900">
           <div className="flex flex-col items-center gap-0.5 text-center">
             {/* eslint-disable-next-line @next/next/no-img-element */}
@@ -62,7 +64,7 @@ export function Receipt({ sale, tenantBranding, onClose }: Props) {
 
           <ul className="flex flex-col gap-1.5">
             {sale.lines.map((line) => (
-              <li key={`${line.productId}-${line.variantSku ?? ''}`} className="text-sm">
+              <li key={line.optionId || `${line.productId}-${line.variantSku ?? ''}`} className="text-sm">
                 <div className="flex items-start justify-between gap-2">
                   <span>
                     {line.name.fr} <span className="text-neutral-500">× {line.quantity}</span>
@@ -101,7 +103,10 @@ export function Receipt({ sale, tenantBranding, onClose }: Props) {
             </div>
           </div>
 
-          {payment && (
+          {sale.payments.length > 1 && sale.payments.map((part,i) => <div key={i} className="flex justify-between text-sm">
+            <span>{i+1} · {PAYMENT_LABELS[part.method]}</span><span>{formatDZD(part.amountCents)}</span>
+          </div>)}
+          {sale.payments.length === 1 && payment && (
             <>
               <div className="my-3 border-t border-dashed border-neutral-300" />
               <div className="flex flex-col gap-1 text-sm">

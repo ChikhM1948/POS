@@ -32,6 +32,7 @@ export interface LocalCustomer {
 }
 
 export interface LocalSale {
+  dining?: KitchenOrder;
   clientGeneratedId: string;
   number: string;
   storeId: string;
@@ -56,7 +57,10 @@ export interface LocalStockMovement {
 }
 
 /** Panier mis en attente (client parti chercher un article) — local au poste, survit au redémarrage. */
+export type KitchenOrder = { mode: string; label: string; scope?: string; table?: number; service?: number; waiter?: string; id?: string; sent?: string };
+
 export interface HeldCart {
+  kitchen?: KitchenOrder;
   id?: number; // auto-increment
   label?: string;
   lines: SaleLine[];

@@ -209,3 +209,24 @@ ipcMain.handle('backup:pickFile', async () => {
   const res = mainWindow ? await dialog.showOpenDialog(mainWindow, opts) : await dialog.showOpenDialog(opts);
   return res.canceled ? null : res.filePaths[0];
 });
+
+ipcMain.handle('kitchen:list', async ({ sender }) =>
+  (await sender.getPrintersAsync()).map(p => p.name));
+
+ipcMain.handle('kitchen:print', async ({ sender }, name: string, ticket: string) => {
+  if (!name || !(await sender.getPrintersAsync()).some(p => p.name === name)) {
+    throw new Error('Imprimante cuisine indisponible');
+  }
+  const win = new BrowserWindow({ show: false, webPreferences: { sandbox: true, javascript: false } });
+  try {
+    const escaped = ticket.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;');
+    const html = '<meta charset="utf-8"><style>body{font:bold 15pt sans-serif;white-space:pre-wrap;unicode-bidi:plaintext;overflow-wrap:anywhere}</style><body>' + escaped;
+    await win.loadURL('data:text/html;charset=utf-8,' + encodeURIComponent(html));
+    await new Promise<void>((resolve, reject) => {
+      win.webContents.print({ silent: true, deviceName: name }, (ok, reason) =>
+        ok ? resolve() : reject(new Error(reason)));
+    });
+  } finally {
+    win.destroy();
+  }
+});

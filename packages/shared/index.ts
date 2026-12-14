@@ -49,6 +49,7 @@ export interface ProductVariant {
 }
 
 export interface SaleLine {
+  optionId?: string;
   productId: string;
   variantSku?: string;
   name: LocalizedText;

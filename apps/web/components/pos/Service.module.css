@@ -1,0 +1,19 @@
+.room { display:flex; flex-direction:column; height:100%; max-width:1200px; margin:auto; border-radius:18px; background:white; color:#16324a; overflow:hidden }
+.room h2 {font-size:1.2rem;font-weight:750}
+.room button,.room select,.room input:not([type=checkbox]) {min-height:42px;max-width:100%;padding:8px 12px;border-radius:9px;border:1px solid #ccd8df;background:white}
+.room button {font-weight:650}
+.room button:hover:not(:disabled) {border-color:#087968;box-shadow:0 0 0 2px #98e2cd}
+.room button[aria-pressed=true] {color:white;background:#11594f;border-color:#11594f}
+.room button:disabled {opacity:.45}
+.row,.room form {display:flex;align-items:center;gap:12px;flex-wrap:wrap;padding:16px 0;border-bottom:1px solid #dbe3e9}
+.row {justify-content:space-between}
+.floor {display:grid;grid-template-columns:repeat(auto-fill,minmax(132px,1fr));gap:42px 22px;padding:36px 20px;background:radial-gradient(#cad9e3 1px,transparent 1px) 0 0/16px 16px,#f4f8fb;border-radius:15px}
+.floor button[data-state] {position:relative;display:grid;align-content:center;min-height:110px;border:2px solid currentColor;border-radius:22px;color:#096656;background:#e1f7ee}
+.floor button::before,.floor button::after {content:"";position:absolute;width:62%;height:9px;left:19%;border-radius:8px;background:linear-gradient(to right,currentColor 44%,transparent 44% 56%,currentColor 56%);opacity:.7}
+.floor button::before {top:-15px}
+.floor button::after {bottom:-15px}
+.floor button[data-state=current] {color:white;background:#16324a;border-color:#16324a}
+.floor button[data-state=busy] {color:#8d382a;background:#ffebe5}
+.floor button[data-state=reserved] {color:#854d09;background:#fff3cd}
+.floor button span {font-size:14px;font-weight:500}
+.floor button[data-state=current]::before,.floor button[data-state=current]::after {color:#16324a}

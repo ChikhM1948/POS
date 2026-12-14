@@ -1,5 +1,6 @@
 'use client';
 
+import { describe } from '../../lib/service';
 import { useEffect, useState } from 'react';
 import { useLiveQuery } from 'dexie-react-hooks';
 import type { HeldCart, OfflineDB } from '../../lib/db/offline-db';
@@ -8,15 +9,16 @@ import { formatCurrency, formatTime } from '../../lib/format';
 import { IconCart, IconTrash, IconX } from '../icons';
 
 interface Props {
+  scope: string;
   db: OfflineDB;
   onResume: (cart: HeldCart) => void;
   onClose: () => void;
 }
 
 /** Liste des paniers en attente. Clavier : ↑/↓ choisir, Entrée reprendre, Suppr supprimer, Échap fermer. */
-export function HeldCartsModal({ db, onResume, onClose }: Props) {
+export function HeldCartsModal({ scope, db, onResume, onClose }: Props) {
   const { t, locale } = useTranslation();
-  const carts = useLiveQuery(() => db.heldCarts.orderBy('heldAt').reverse().toArray(), [db]) ?? [];
+  const carts = useLiveQuery(() => db.heldCarts.orderBy('heldAt').reverse().filter(c=>!c.kitchen?.scope || c.kitchen.scope===scope).toArray(), [db,scope]) ?? [];
   const [index, setIndex] = useState(0);
   const selected = carts[Math.min(index, carts.length - 1)];
 
@@ -59,6 +61,7 @@ export function HeldCartsModal({ db, onResume, onClose }: Props) {
                   className={`flex items-center gap-3 rounded-xl border p-3 ${i === Math.min(index, carts.length - 1) ? 'border-brand-500 bg-brand-50/40' : 'border-neutral-200'}`}
                 >
                   <div className="min-w-0 flex-1">
+                    {c.kitchen && c.kitchen.mode!=='0' && <strong>{describe(c.kitchen,locale==='ar')} {c.kitchen.id && "#" + c.kitchen.id}</strong>}
                     <p className="truncate text-sm font-medium text-neutral-900">{c.lines.map((l) => l.name.fr).join(', ')}</p>
                     <p className="text-xs text-neutral-500">
                       {t('hold.items', { n: count })} · {t('hold.heldAt', { time })}

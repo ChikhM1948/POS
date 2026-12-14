@@ -6,7 +6,12 @@ import { getOfflineDB, nextLocalSaleNumber } from '../lib/db/offline-db';
 import type { LocalSale, LocalStockMovement } from '../lib/db/offline-db';
 import type { SaleLine, SalePayment, SaleTotals, SyncOperation } from '@pos-dz/shared';
 
+import { stockUsage, type Recipes } from '../lib/service';
+import type { KitchenOrder } from '../lib/db/offline-db';
+
 interface CreateSaleInput {
+  dining?: KitchenOrder;
+  recipes?: Recipes;
   storeId: string;
   storeCode: string;
   registerId: string;
@@ -29,6 +34,7 @@ export function useCreateSale(deviceId: string) {
       const createdAtLocal = new Date().toISOString();
 
       const sale: LocalSale = {
+        dining: input.dining,
         clientGeneratedId,
         number,
         storeId: input.storeId,
@@ -41,7 +47,7 @@ export function useCreateSale(deviceId: string) {
         syncStatus: 'pending',
       };
 
-      const stockMovements: LocalStockMovement[] = input.lines.map((line) => ({
+      const stockMovements: LocalStockMovement[] = stockUsage(input.lines, input.recipes).map((line) => ({
         clientGeneratedId: uuidv4(),
         productId: line.productId,
         variantSku: line.variantSku,

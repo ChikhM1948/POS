@@ -12,7 +12,12 @@ import type { CompletedSale } from './Receipt';
 import { IconBanknote, IconCreditCard, IconWallet } from '../icons';
 import type { SaleLine, SalePayment, SaleTotals } from '@pos-dz/shared';
 
+import { splitPayments, type Recipes } from '../../lib/service';
+import type { KitchenOrder } from '../../lib/db/offline-db';
+
 interface Props {
+  dining?: KitchenOrder;
+  recipes?: Recipes;
   deviceId: string;
   storeId: string;
   storeCode: string;
@@ -32,7 +37,7 @@ export interface SaleCheckoutHandle {
 
 /** Flux caisse : calcule les totaux, encaisse (espèces avec monnaie, ou CIB), écrit la vente en local, imprime le ticket. */
 export const SaleCheckout = forwardRef<SaleCheckoutHandle, Props>(function SaleCheckout(
-  { deviceId, storeId, storeCode, registerId, cashierId, cartLines, tenantBranding, onSaleComplete },
+  { dining, recipes, deviceId, storeId, storeCode, registerId, cashierId, cartLines, tenantBranding, onSaleComplete },
   ref,
 ) {
   const { t, locale } = useTranslation();
@@ -44,13 +49,15 @@ export const SaleCheckout = forwardRef<SaleCheckoutHandle, Props>(function SaleC
   const [cashError, setCashError] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
+  const [shares, setShares] = useState<SalePayment['method'][]>([]);
+  const ar = locale === 'ar';
   const totals = computeTotals(cartLines);
   const isBusy = processingMethod !== null;
 
   async function finalize(payments: SalePayment[]) {
     setError(null);
     try {
-      const sale = await createSale({ storeId, storeCode, registerId, cashierId, lines: cartLines, payments, totals });
+      const sale = await createSale({ dining, recipes, storeId, storeCode, registerId, cashierId, lines: cartLines, payments, totals });
 
       // L'impression thermique (Electron) est facultative : son échec ne doit jamais bloquer la vente,
       // déjà actée localement — voir docs/SYNC_STRATEGY.md.
@@ -62,6 +69,7 @@ export const SaleCheckout = forwardRef<SaleCheckoutHandle, Props>(function SaleC
             logoUrl: tenantBranding.logoUrl,
             footer: tenantBranding.footer,
             saleNumber: sale.number,
+            shares: shares.length ? payments : undefined,
             lines: cartLines,
             totals,
             dateLabel: formatDateTime(sale.createdAtLocal, locale),
@@ -77,9 +85,10 @@ export const SaleCheckout = forwardRef<SaleCheckoutHandle, Props>(function SaleC
 
       setShowCashModal(false);
       setShowCreditModal(false);
+      setShares([]);
       onSaleComplete({ number: sale.number, createdAtLocal: sale.createdAtLocal, lines: cartLines, totals, payments });
     } catch (err) {
-      if (payments[0]?.method === 'cash') setCashError(t('saleCheckout.errorGeneric'));
+      if (payments.length === 1 && payments[0]?.method === 'cash') setCashError(t('saleCheckout.errorGeneric'));
       else setError(err instanceof Error ? err.message : t('saleCheckout.errorGeneric'));
     } finally {
       setProcessingMethod(null);
@@ -148,6 +157,32 @@ export const SaleCheckout = forwardRef<SaleCheckoutHandle, Props>(function SaleC
         </div>
       </div>
 
+      {dining && totals.grandTotalCents >= 2 && <button disabled={isBusy} className="rounded-lg border border-white/30 py-2" onClick={() => setShares(['cash','cash'])}>
+        {ar ? 'تقسيم الفاتورة' : 'Partager la note'}
+      </button>}
+      {shares.length > 0 && dining && totals.grandTotalCents >= shares.length && (
+        <div className="fixed inset-0 z-50 grid place-items-center scrim p-4 text-neutral-900">
+          <div className="max-h-[90vh] w-full max-w-md overflow-auto rounded-xl bg-white p-5">
+            <h2 className="text-xl font-bold">{ar ? 'حصص متساوية' : 'Parts égales'} · {formatDZD(totals.grandTotalCents)}</h2>
+            <select className="my-3 w-full rounded border p-2" value={shares.length} onChange={e=>setShares(Array(Number(e.target.value)).fill('cash'))}>
+              {Array.from({length: Math.min(20, totals.grandTotalCents)-1},(_,i)=><option key={i} value={i+2}>{i+2} {ar ? 'أشخاص' : 'personnes'}</option>)}
+            </select>
+            {splitPayments(totals.grandTotalCents,shares).map((part,i)=><label key={i} className="flex items-center justify-between border-t py-2">
+              {i+1} · {formatDZD(part.amountCents)}
+              <select className="rounded border p-2" value={part.method} onChange={e=>setShares(shares.map((v,j)=>i===j ? e.target.value as SalePayment['method'] : v))}>
+                <option value="cash">{ar ? 'نقدا' : 'Espèces'}</option><option value="cib">CIB</option>
+              </select>
+            </label>)}
+            {error && <p role="alert">{error}</p>}
+            <div className="mt-3 flex justify-between">
+              <button disabled={isBusy} onClick={()=>setShares([])}>{ar ? 'إلغاء' : 'Annuler'}</button>
+              <button disabled={isBusy} className="rounded-lg bg-brand-700 p-3 text-white" onClick={()=>{
+                setProcessingMethod(shares[0]); void finalize(splitPayments(totals.grandTotalCents,shares));
+              }}>{ar ? 'تأكيد كل الدفعات' : 'Valider tous les règlements'}</button>
+            </div>
+          </div>
+        </div>
+      )}
       {error && (
         <p className="rounded-lg bg-red-50 px-3 py-2 text-sm font-medium text-red-700" role="alert">
           {error}
@@ -220,6 +255,8 @@ function computeTotals(lines: SaleLine[]): SaleTotals {
 declare global {
   interface Window {
     posBridge?: {
+      kitchenPrinters?: () => Promise<string[]>;
+      printKitchen?: (name: string, ticket: string) => Promise<void>;
       printThermal: (job: Uint8Array) => Promise<void>;
       openCashDrawer?: () => Promise<void>;
       pickBackupFolder?: () => Promise<string | null>;

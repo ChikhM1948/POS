@@ -1,5 +1,10 @@
 'use client';
 
+import { Service } from '../components/pos/Service';
+import { Options } from '../components/pos/Options';
+import { v4 as uuid } from 'uuid';
+import { defaults, describe, lineKey, signature, type Settings } from '../lib/service';
+import { useKitchen } from '../components/pos/useKitchen';
 import { LicenseGate } from '../components/LicenseGate';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useLiveQuery } from 'dexie-react-hooks';
@@ -88,7 +93,23 @@ export default function PosPage() {
     return () => engine.stop();
   }, [db, deviceId, session]);
 
-  const heldCount = useLiveQuery(() => (db ? db.heldCarts.count() : Promise.resolve(0)), [db]) ?? 0;
+  const kitchen = useKitchen(session ? `mode:${session.tenantId}:${session.storeId}` : '', locale === 'ar', session?.cashierName ?? '', lastSale?.lines ?? cart, db);
+  const [serviceOpen,setServiceOpen] = useState(false);
+  const [options,setOptions] = useState<SaleLine | null>(null);
+  const serviceKey = 'service:' + kitchen.scope;
+  const settings = useLiveQuery(async () => {
+    const saved = await db?.meta.get(serviceKey);
+    return saved ? JSON.parse(saved.value) as Settings : defaults;
+  }, [db,serviceKey]);
+  async function saveSettings(patch: Partial<Settings>) {
+    if (!db) return;
+    await db.transaction('rw',db.meta,async()=>{
+      const row=await db.meta.get(serviceKey);
+      await db.meta.put({key:serviceKey,value:JSON.stringify({...defaults,...(row && JSON.parse(row.value)),...patch})});
+    });
+  }
+
+  const heldCount = useLiveQuery(() => (db ? db.heldCarts.filter(c=>!c.kitchen?.scope || c.kitchen.scope===kitchen.scope).count() : Promise.resolve(0)), [db,kitchen.scope]) ?? 0;
   const catalog = useLiveQuery(async () => {
     if (!db) return;
     try {
@@ -175,10 +196,10 @@ export default function PosPage() {
       flash(t('expiry.expiredWarning', { name: product.nameFr }));
     }
     setCart((prev) => {
-      const existing = prev.find((l) => l.productId === product.id);
+      const existing = prev.find((l) => lineKey(l) === product.id);
       if (existing) {
         return prev.map((l) => {
-          if (l.productId !== product.id) return l;
+          if (lineKey(l) !== product.id) return l;
           const quantity = roundQty(l.quantity + addQty);
           return { ...l, quantity, lineTotalCents: lineTotalCents(l.unitPriceCents, quantity, l.discountCents) };
         });
@@ -199,14 +220,14 @@ export default function PosPage() {
 
   /** Remplace la quantité (pesée) d'une ligne au poids. */
   function setLineQuantity(product: LocalProduct, quantity: number) {
-    setCart((prev) => prev.map((l) => (l.productId === product.id ? { ...l, quantity, lineTotalCents: lineTotalCents(l.unitPriceCents, quantity, l.discountCents) } : l)));
+    setCart((prev) => prev.map((l) => (lineKey(l) === product.id ? { ...l, quantity, lineTotalCents: lineTotalCents(l.unitPriceCents, quantity, l.discountCents) } : l)));
   }
 
   function changeQuantity(productId: string, delta: number) {
     setCart((prev) =>
       prev
         .map((l) =>
-          l.productId === productId
+          lineKey(l) === productId
             ? { ...l, quantity: l.quantity + delta, lineTotalCents: lineTotalCents(l.unitPriceCents, l.quantity + delta, l.discountCents) }
             : l,
         )
@@ -215,12 +236,12 @@ export default function PosPage() {
   }
 
   function removeLine(productId: string) {
-    setCart((prev) => prev.filter((l) => l.productId !== productId));
+    setCart((prev) => prev.filter((l) => lineKey(l) !== productId));
   }
 
   function applyDiscount(productId: string, discountCents: number) {
     setCart((prev) =>
-      prev.map((l) => (l.productId === productId ? { ...l, discountCents, lineTotalCents: lineTotalCents(l.unitPriceCents, l.quantity, discountCents) } : l)),
+      prev.map((l) => (lineKey(l) === productId ? { ...l, discountCents, lineTotalCents: lineTotalCents(l.unitPriceCents, l.quantity, discountCents) } : l)),
     );
   }
 
@@ -251,31 +272,64 @@ export default function PosPage() {
   /** Suspend la vente en cours (le client va chercher un autre article) : persistée localement, reprise à tout moment. */
   const holdCurrentCart = useCallback(async () => {
     if (!db || cart.length === 0) return;
-    await db.heldCarts.add({ lines: cart, heldAt: new Date().toISOString() });
+    await db.heldCarts.add({ kitchen: kitchen.order, lines: cart, heldAt: new Date().toISOString() });
+    kitchen.restore();
     setCart([]);
     setQuery('');
     scanInputRef.current?.focus();
-  }, [db, cart]);
+  }, [db, cart, kitchen.order]);
 
   async function resumeCart(held: HeldCart) {
     if (!db) return;
     // Un panier déjà en cours n'est jamais perdu : il passe lui-même en attente (échange).
     const current = cart;
     await db.transaction('rw', db.heldCarts, async () => {
+      if (!await db.heldCarts.get(held.id!)) throw new Error('Table indisponible');
       await db.heldCarts.delete(held.id!);
-      if (current.length > 0) await db.heldCarts.add({ lines: current, heldAt: new Date().toISOString() });
+      if (current.length > 0) await db.heldCarts.add({ kitchen: kitchen.order, lines: current, heldAt: new Date().toISOString() });
     });
     if (current.length > 0) flash(t('hold.swapped'));
     setClearedCart(null);
+    kitchen.restore(held.kitchen);
     setCart(held.lines);
-    setSelectedLineId(held.lines[held.lines.length - 1]?.productId ?? null);
+    setSelectedLineId(held.lines.length ? lineKey(held.lines[held.lines.length - 1]) : null);
     setShowHeld(false);
     scanInputRef.current?.focus();
   }
 
-  const activeLineId = cart.some((l) => l.productId === selectedLineId) ? selectedLineId : cart[cart.length - 1]?.productId ?? null;
+  async function mergeTable(held: HeldCart) {
+    if (!db || !held.kitchen) return;
+    const a=kitchen.order;
+    const b=held.kitchen;
+    const bothSent=kitchen.sent && b.sent===signature(b,held.lines);
+    if ((a.id || b.id) && !bothSent) {
+      alert(locale==='ar'?'أرسل الطلبين قبل الدمج':'Envoyez les deux commandes avant de les fusionner.');
+      return;
+    }
+    const combined=[...cart];
+    for (const item of held.lines) {
+      const existing=combined.find(l=>lineKey(l)===lineKey(item));
+      if (!existing) combined.push(item);
+      else if (existing.unitPriceCents===item.unitPriceCents) {
+        const quantity=roundQty(existing.quantity+item.quantity);
+        const discountCents=existing.discountCents+item.discountCents;
+        combined[combined.indexOf(existing)]={...existing,quantity,discountCents,lineTotalCents:lineTotalCents(item.unitPriceCents,quantity,discountCents)};
+      } else combined.push({...item,optionId:uuid()});
+    }
+    const merged={...a,table:a.table??b.table,service:0,label:[a.label,b.label,b.id && '#'+b.id].filter(Boolean).join(' · ')};
+    if (bothSent) merged.sent=signature(merged,combined);
+    await db.transaction('rw',db.heldCarts,async()=>{
+      if (!await db.heldCarts.get(held.id!)) throw new Error('Table indisponible');
+      await db.heldCarts.delete(held.id!);
+    });
+    kitchen.restore(merged);
+    setCart(combined);
+    setClearedCart(null);
+  }
 
-  const cartQuantities = useMemo(() => new Map(cart.map((line) => [line.productId, line.quantity])), [cart]);
+  const activeLineId = cart.some((l) => lineKey(l) === selectedLineId) ? selectedLineId : cart.length ? lineKey(cart[cart.length - 1]) : null;
+
+  const cartQuantities = useMemo(() => cart.reduce((counts,line)=>counts.set(line.productId,(counts.get(line.productId)??0)+line.quantity),new Map<string,number>()), [cart]);
 
   useEffect(() => {
     const list = cartListRef.current;
@@ -289,12 +343,15 @@ export default function PosPage() {
     else if (item.bottom > bounds.bottom) scroller.scrollTop += Math.min(item.bottom - bounds.bottom, item.top - bounds.top);
   }, [activeLineId, cart.length]);
 
+  const [clearedKitchen, setClearedKitchen] = useState<typeof kitchen.order>();
   const clearCart = useCallback(() => {
     if (cart.length === 0) return;
+    setClearedKitchen(kitchen.order);
+    kitchen.restore();
     setClearedCart(cart);
     setCart([]);
     scanInputRef.current?.focus();
-  }, [cart]);
+  }, [cart, kitchen.order]);
 
   useEffect(() => {
     if (!clearedCart) return;
@@ -332,9 +389,9 @@ export default function PosPage() {
 
       if (typingElsewhere || (input && input.value !== '')) return; // le champ de scan sert d'abord à saisir
       if (cart.length === 0 || !activeLineId) return;
-      const i = cart.findIndex((l) => l.productId === activeLineId);
-      if (e.key === 'ArrowDown') setSelectedLineId(cart[Math.min(i + 1, cart.length - 1)].productId);
-      else if (e.key === 'ArrowUp') setSelectedLineId(cart[Math.max(i - 1, 0)].productId);
+      const i = cart.findIndex((l) => lineKey(l) === activeLineId);
+      if (e.key === 'ArrowDown') setSelectedLineId(lineKey(cart[Math.min(i + 1, cart.length - 1)]));
+      else if (e.key === 'ArrowUp') setSelectedLineId(lineKey(cart[Math.max(i - 1, 0)]));
       else if (e.key === '+' || e.key === 'Add') changeQuantity(activeLineId, 1);
       else if (e.key === '-' || e.key === 'Subtract') changeQuantity(activeLineId, -1);
       else if (e.key === 'Delete') removeLine(activeLineId);
@@ -347,6 +404,7 @@ export default function PosPage() {
   }, [session, cart, activeLineId, holdCurrentCart, clearCart]);
 
   function handleSaleComplete(sale: CompletedSale) {
+    void kitchen.send(sale.number);
     setLastSale(sale);
     setCart([]);
     setQuery('');
@@ -360,6 +418,7 @@ export default function PosPage() {
 
   return (
     <div className="flex min-h-dvh flex-col bg-neutral-50 lg:h-dvh lg:overflow-hidden">
+      {kitchen.busy && <div className="fixed inset-0 z-50 cursor-wait bg-black/10" />}
       <OfflineBanner localMode={LOCAL_MODE || !session.syncEnabled} />
       <LicenseGate token={session.token} tenantId={session.tenantId} canActivate={false} />
       <header className="relative z-10 flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-neutral-200 bg-white px-4 py-2.5 lg:px-6">
@@ -379,6 +438,10 @@ export default function PosPage() {
             {heldCount > 0 && <span className="rounded-md bg-amber-100 px-1.5 py-0.5 text-xs font-semibold tabular-nums text-amber-800">{heldCount}</span>}
             <kbd className="rounded bg-neutral-100 px-1.5 py-0.5 text-[10px] font-semibold text-neutral-500">F6</kbd>
           </button>
+          {kitchen.selector}
+          {kitchen.enabled && <button disabled={!settings} onClick={()=>setServiceOpen(true)} className="min-h-11 rounded-lg bg-brand-700 px-4 font-bold text-white">
+            {locale==='ar'?'القاعة والمطبخ':'Salle & cuisine'}
+          </button>}
           <LanguageSwitcher />
           <button onClick={() => setShowAccountSettings(true)} className="min-h-11 rounded-lg px-3 text-sm font-semibold text-neutral-700 hover:bg-brand-50">
             {t('settings.title')}
@@ -390,7 +453,7 @@ export default function PosPage() {
             {t('pos.backoffice')}
           </a>
           <button
-            onClick={() => { setClearedCart(null); setSession(null); }}
+            onClick={async () => { if (kitchen.enabled && cart.length) await holdCurrentCart(); setClearedCart(null); setSession(null); }}
             className="flex items-center gap-1.5 rounded-xl px-4 py-3 text-base font-semibold text-neutral-700 transition hover:bg-brand-50 hover:text-brand-800"
           >
             <IconLogout className="h-4 w-4" />
@@ -497,7 +560,7 @@ export default function PosPage() {
           </div>
         </section>
 
-        <section aria-labelledby="cart-title" className="flex min-h-0 min-w-0 flex-col border-t border-neutral-200 bg-white lg:overflow-hidden lg:border-s lg:border-t-0">
+        <section aria-labelledby="cart-title" className="flex min-h-0 min-w-0 flex-col border-t border-neutral-200 bg-white lg:overflow-y-auto lg:border-s lg:border-t-0">
           <div className="flex shrink-0 flex-wrap items-center gap-2 border-b border-neutral-200 px-4 py-3 lg:px-5">
             <IconCart className="h-5 w-5 text-brand-600" />
             <h2 id="cart-title" className="font-display text-lg font-bold text-neutral-900">
@@ -531,6 +594,7 @@ export default function PosPage() {
               <span role="status" className="text-sm text-neutral-800">{t('pos.cart.cleared')}</span>
               <button
                 onClick={() => {
+                  kitchen.restore(clearedKitchen);
                   setCart(clearedCart);
                   setClearedCart(null);
                   scanInputRef.current?.focus();
@@ -542,7 +606,7 @@ export default function PosPage() {
             </div>
           )}
 
-          <div className="min-h-0 flex-1 lg:overflow-y-auto scrollbar-thin">
+          <div className={`flex-1 lg:overflow-y-auto scrollbar-thin ${kitchen.enabled ? "min-h-32" : "min-h-0"}`}>
             {cart.length === 0 ? (
               <div className="flex h-full flex-col items-center justify-center gap-3 p-8 text-center">
                 <IconCart aria-hidden className="h-10 w-10 text-brand-600" />
@@ -554,15 +618,18 @@ export default function PosPage() {
                   const product = products.find((p) => p.id === line.productId);
                   return (
                   <li
-                    key={`${line.productId}-${line.variantSku ?? ''}`}
-                    data-active={line.productId === activeLineId}
-                    onClick={() => setSelectedLineId(line.productId)}
-                    onFocus={() => setSelectedLineId(line.productId)}
-                    className={`relative border-s-4 px-3 py-4 ${line.productId === activeLineId ? 'border-brand-500 bg-brand-50/60' : 'border-transparent'}`}
+                    key={`${lineKey(line)}-${line.variantSku ?? ''}`}
+                    data-active={lineKey(line) === activeLineId}
+                    onClick={() => setSelectedLineId(lineKey(line))}
+                    onFocus={() => setSelectedLineId(lineKey(line))}
+                    className={`relative border-s-4 px-3 py-4 ${lineKey(line) === activeLineId ? 'border-brand-500 bg-brand-50/60' : 'border-transparent'}`}
                   >
                     <div className="flex items-start gap-3">
                       <div className="min-w-0 flex-1">
                         <ProductName nameFr={line.name.fr} nameAr={line.name.ar} locale={locale} />
+                        {kitchen.enabled && !product?.soldByWeight && !line.optionId && <button className="mt-1 rounded-lg bg-brand-50 px-2 py-1 text-sm font-semibold text-brand-800" onClick={()=>setOptions(line)}>
+                          + {locale==='ar'?'خيارات وإضافات':'Options et extras'}
+                        </button>}
                         {product?.sku && <p dir="auto" className="mt-1 text-xs text-neutral-500 [overflow-wrap:anywhere]">{product.sku}</p>}
                         <p className="mt-1 text-sm text-neutral-600">
                           {formatDZD(line.unitPriceCents)} {product?.soldByWeight ? `/ ${product.unit}` : t('pos.cart.perUnit')}
@@ -570,7 +637,7 @@ export default function PosPage() {
                         <PurchasePrice allowed={canViewPurchasePrice} cents={product?.costPriceCents} locale={locale} unit={product?.soldByWeight ? product.unit : undefined} />
                       </div>
                       <button
-                        onClick={(e) => { e.stopPropagation(); removeLine(line.productId); }}
+                        onClick={(e) => { e.stopPropagation(); removeLine(lineKey(line)); }}
                         className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl text-neutral-500 transition hover:bg-red-50 hover:text-red-600"
                         aria-label={`${t('pos.cart.remove')} : ${locale === 'ar' ? line.name.ar || line.name.fr : line.name.fr}`}
                       >
@@ -589,7 +656,7 @@ export default function PosPage() {
                         ) : (
                           <div className="flex items-center gap-1.5">
                             <button
-                              onClick={() => changeQuantity(line.productId, -1)}
+                              onClick={() => changeQuantity(lineKey(line), -1)}
                               className="flex h-11 w-11 items-center justify-center rounded-xl bg-brand-50 text-brand-700 transition hover:bg-brand-100"
                               aria-label={t('pos.cart.decrease')}
                             >
@@ -597,7 +664,7 @@ export default function PosPage() {
                             </button>
                             <span className="min-w-8 text-center text-lg font-bold tabular-nums text-neutral-900">{line.quantity}</span>
                             <button
-                              onClick={() => changeQuantity(line.productId, 1)}
+                              onClick={() => changeQuantity(lineKey(line), 1)}
                               className="flex h-11 w-11 items-center justify-center rounded-xl bg-brand-50 text-brand-700 transition hover:bg-brand-100"
                               aria-label={t('pos.cart.increase')}
                             >
@@ -610,8 +677,8 @@ export default function PosPage() {
                           unitPriceCents={line.unitPriceCents}
                           minSellingPriceCents={product?.minSellingPriceCents}
                           discountCents={line.discountCents}
-                          onApply={(discountCents) => applyDiscount(line.productId, discountCents)}
-                          openSignal={discountTrigger.productId === line.productId ? discountTrigger.n : 0}
+                          onApply={(discountCents) => applyDiscount(lineKey(line), discountCents)}
+                          openSignal={discountTrigger.productId === lineKey(line) ? discountTrigger.n : 0}
                         />
                       </div>
                       <span className="ms-auto text-end text-lg font-bold tabular-nums text-brand-800">{formatDZD(line.lineTotalCents)}</span>
@@ -623,7 +690,13 @@ export default function PosPage() {
             )}
           </div>
 
-          <SaleCheckout
+          {!lastSale && kitchen.enabled && <button onClick={()=>setServiceOpen(true)} className="truncate bg-brand-50 px-3 py-1 text-start text-sm font-semibold text-brand-800">
+            {describe(kitchen.order,locale==='ar')} ↗
+          </button>}
+          {!lastSale && kitchen.controls}
+          {(!kitchen.enabled || settings) && <SaleCheckout
+            dining={kitchen.enabled ? kitchen.order : undefined}
+            recipes={kitchen.enabled ? settings?.recipes : undefined}
             ref={checkoutRef}
             deviceId={deviceId!}
             storeId={session.storeId}
@@ -633,7 +706,7 @@ export default function PosPage() {
             cartLines={cart}
             tenantBranding={tenantBranding}
             onSaleComplete={handleSaleComplete}
-          />
+          />}
         </section>
       </main>
 
@@ -666,6 +739,7 @@ export default function PosPage() {
 
       {showHeld && db && (
         <HeldCartsModal
+          scope={kitchen.scope}
           db={db}
           onResume={(c) => void resumeCart(c)}
           onClose={() => {
@@ -675,6 +749,13 @@ export default function PosPage() {
         />
       )}
 
+      {serviceOpen && settings && db && kitchen.enabled && <Service db={db} order={kitchen.order} products={products} cart={cart}
+        settings={settings} save={saveSettings} change={kitchen.restore} resume={resumeCart} hold={holdCurrentCart} merge={mergeTable} close={()=>setServiceOpen(false)}/>}
+      {options && <Options line={options} ar={locale==='ar'} close={()=>setOptions(null)} apply={updated=>{
+        setCart(prev=>prev.map(l=>l===options?updated:l));
+        setSelectedLineId(lineKey(updated));
+        setOptions(null);
+      }}/>}
       {weighTarget && (
         <WeightModal
           name={locale === 'ar' ? weighTarget.product.nameAr || weighTarget.product.nameFr : weighTarget.product.nameFr}
@@ -701,9 +782,12 @@ export default function PosPage() {
 
       {lastSale && (
         <Receipt
+          kitchenStatus={kitchen.error || kitchen.busy ? kitchen.controls : null}
           sale={lastSale}
           tenantBranding={tenantBranding}
           onClose={() => {
+            if (kitchen.busy) return;
+            kitchen.restore();
             setLastSale(null);
             scanInputRef.current?.focus();
           }}

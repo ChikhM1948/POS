@@ -1,4 +1,4 @@
-import type { SaleLine, SaleTotals } from '@pos-dz/shared';
+import type { SaleLine, SalePayment, SaleTotals } from '@pos-dz/shared';
 import type { Locale } from '../i18n/LanguageContext';
 import { formatCurrency } from '../format';
 
@@ -21,6 +21,7 @@ export interface ReceiptRenderInput {
   saleNumber: string;
   dateLabel: string;
   lines: SaleLine[];
+  shares?: SalePayment[];
   totals: SaleTotals;
   locale: Locale;
 }
@@ -45,7 +46,7 @@ export async function renderReceiptToImageData(input: ReceiptRenderInput): Promi
     logoH = Math.round(logo.height * scale);
   }
   const estimatedHeight =
-    (logo ? logoH + 16 : 0) + 220 + input.lines.length * lineHeight * 2 + (input.footer ? 60 : 0);
+    (logo ? logoH + 16 : 0) + 220 + (input.shares?.length ?? 0) * lineHeight + input.lines.length * lineHeight * 2 + (input.footer ? 60 : 0);
 
   // Le canvas ne va chercher une police @font-face qu'une fois `document.fonts` confirmé chargé —
   // sans ce await, le premier ticket imprimé après le chargement de la page retombe sur le
@@ -132,6 +133,16 @@ export async function renderReceiptToImageData(input: ReceiptRenderInput): Promi
     ctx.fillText(formatDZD(input.totals.stampDutyCents), endX, y);
     y += 24;
   }
+
+  input.shares?.forEach((part, i) => {
+    ctx.font = `17px ${family}`;
+    ctx.textAlign = startAlign;
+    const method = part.method === 'cash' ? (input.locale === 'ar' ? 'نقدا' : 'Espèces') : 'CIB';
+    ctx.fillText(`${i + 1} · ${method}`, startX, y);
+    ctx.textAlign = endAlign;
+    ctx.fillText(formatDZD(part.amountCents), endX, y);
+    y += lineHeight;
+  });
 
   if (input.footer) {
     y += 16;
