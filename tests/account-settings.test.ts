@@ -29,7 +29,7 @@ async function listen(app: express.Express, t: TestContext) {
   return `http://127.0.0.1:${address.port}`;
 }
 
-async function accountContract(base: string, tenantId: string, userId: string) {
+async function accountContract(base: string, tenantId: string, userId: string, storeId: string | null) {
   const call = async (path: string, method = 'GET', body?: unknown, token?: string) => {
     const response = await fetch(`${base}${path}`, {
       method, headers: { 'Content-Type': 'application/json', ...(token ? { Authorization: `Bearer ${token}` } : {}) },
@@ -40,6 +40,8 @@ async function accountContract(base: string, tenantId: string, userId: string) {
   const login = (email: string, password = 'initial-password', cashier = false) => call(cashier ? '/auth/login-cashier' : '/auth/login', 'POST', { tenantId, email, password });
   assert.equal((await call('/auth/account')).status, 401);
   const initial = await login('cashier@example.test');
+  assert.equal(initial.body.user.tenantId, tenantId);
+  assert.equal(initial.body.user.storeId, storeId);
   assert.equal(initial.status, 200);
   let token = initial.body.token;
   const account = await call('/auth/account', 'GET', undefined, token);
@@ -96,7 +98,7 @@ test('API cloud : paramètres personnels, téléphone, mot de passe et révocati
   await User.create({ tenantId: otherTenant._id, name: 'Other', email: 'other@example.test', phone: '0777123456', passwordHash, role: 'cashier' });
   await User.create({ tenantId: tenant._id, name: 'Legacy', email: '0666123456', passwordHash, role: 'cashier' });
   const base = await listen(createApp({ updates: false }), t);
-  await accountContract(base, String(tenant._id), String(user._id));
+  await accountContract(base, String(tenant._id), String(user._id), String(store._id));
 
   await t.test('un changement sur le poste se réplique même sans jeton cloud valide', async (t) => {
     const admin = await User.create({ tenantId: tenant._id, storeId: store._id, name: 'Admin', email: 'admin@example.test', passwordHash, role: 'store_admin' });
@@ -159,5 +161,5 @@ test('Poste bureau : migration additive et mêmes règles de compte que le cloud
   const app = express();
   app.use(createApi(ctx));
   const base = await listen(app, t);
-  await accountContract(base, 'tenant', 'cashier');
+  await accountContract(base, 'tenant', 'cashier', null);
 });

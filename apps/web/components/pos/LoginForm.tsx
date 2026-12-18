@@ -2,6 +2,7 @@
 
 import { BUSINESS_TYPES } from '@pos-dz/shared';
 import { useEffect, useState } from 'react';
+import { saveAdminSession } from '../../lib/adminAuth';
 import { BrandMark } from '../BrandMark';
 import { PasswordInput } from '../PasswordInput';
 import { LanguageSwitcher } from '../LanguageSwitcher';
@@ -74,10 +75,8 @@ export function LoginForm({ onLogin }: { onLogin: (session: Session) => void }) 
     setError(null);
     setLoading(true);
     try {
-      // Deux identifiants possibles pour le même compte cashier : PIN rapide (login-pin) ou
-      // email + mot de passe (login-cashier) — tous deux réservés au rôle cashier côté API.
       const usePin = !!config && method === 'pin';
-      const path = usePin ? '/auth/login-pin' : '/auth/login-cashier';
+      const path = usePin ? '/auth/login-pin' : '/auth/login';
       const body =
         usePin
           ? { tenantId: cfg.tenantId, storeId: cfg.storeId, pinCode }
@@ -92,9 +91,20 @@ export function LoginForm({ onLogin }: { onLogin: (session: Session) => void }) 
         const errBody = await res.json().catch(() => ({}));
         throw new Error(errBody.error ?? t('login.errorDefault'));
       }
-      const { token, user } = await res.json();
+      const { token, user, tenantId, businessType } = await res.json();
+      if (!usePin && user.role !== 'cashier') {
+        saveAdminSession({ token, tenantId, businessType, userId: user.id, name: user.name,
+          role: user.role, canViewPurchasePrice: user.canViewPurchasePrice });
+        window.location.assign('/admin');
+        return;
+      }
+      const storeId = user.storeId ?? config?.storeId;
+      if (user.role !== 'cashier' || (!usePin && (!storeId ||
+          (config && (user.tenantId !== config.tenantId || storeId !== config.storeId))))) {
+        throw new Error(t('login.errorDefault'));
+      }
 
-      // Lu séparément (plutôt que retourné par /auth/login-pin ou -cashier) : évite de dupliquer
+      // Lu séparément (plutôt que retourné par /auth/login-pin ou /auth/login) : évite de dupliquer
       // la lecture du Tenant dans les 3 fonctions de login pour un champ que seule la caisse utilise.
       // Si l'appel échoue (réseau capricieux juste après la connexion), on suppose la synchro active
       // par défaut plutôt que de bloquer la connexion du caissier.
@@ -168,6 +178,7 @@ export function LoginForm({ onLogin }: { onLogin: (session: Session) => void }) 
         </div>
         <div className="flex w-full max-w-sm flex-col items-center gap-4 sheet rounded-3xl bg-white p-9 shadow-popover ring-1 ring-neutral-200 text-center shadow-card">
           <BrandMark size={60} />
+          <a href="/admin" className="font-semibold text-brand-700 underline">{t('pos.backoffice')}</a>
           <p className="text-sm text-neutral-600">{localMissing ? t('login.localNotConfigured') : t('common.loading')}</p>
         </div>
       </div>

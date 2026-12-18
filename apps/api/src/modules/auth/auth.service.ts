@@ -144,7 +144,7 @@ export async function loginWithPassword(tenantId: string | undefined, email: str
   };
   const license = await getTenantLicenseStatus(claims.tenantId);
   const tenant = await Tenant.findById(claims.tenantId).select('businessType').lean();
-  return { businessType: tenant?.businessType, token: signToken(claims), tenantId: String(user.tenantId), license, user: { id: user._id, name: user.name, role: user.role, canViewPurchasePrice: canViewPurchasePrice(user) } };
+  return { businessType: tenant?.businessType, token: signToken(claims), tenantId: String(user.tenantId), license, user: { id: user._id, tenantId: claims.tenantId, storeId: claims.storeId, name: user.name, role: user.role, canViewPurchasePrice: canViewPurchasePrice(user) } };
 }
 
 /**

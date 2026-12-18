@@ -37,6 +37,9 @@ test('Création client, activation et choix de l’activité', async () => {
       assert.equal(lic?.kind, kind);
       const login = () => request('/auth/login', credentials);
       const first = await login();
+      assert.equal(first.user.role, 'store_admin');
+      assert.equal(first.tenantId, result.tenantId);
+      await request('/auth/login-cashier', credentials, '', 401);
       assert.equal(first.businessType, 'pending');
       assert.equal(first.license.kind, kind);
       await request(path, input, first.token, 401);

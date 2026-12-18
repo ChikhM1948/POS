@@ -16,6 +16,10 @@ export interface AdminSession {
 
 const STORAGE_KEY = 'pos-admin-session';
 
+export function saveAdminSession(session: AdminSession) {
+  localStorage.setItem(STORAGE_KEY, JSON.stringify(session));
+}
+
 interface AdminAuthContextValue {
   session: AdminSession | null;
   login: (session: AdminSession) => void;
@@ -43,7 +47,7 @@ export function AdminSessionProvider({ children }: { children: ReactNode }) {
   function login(next: AdminSession) {
     setSession(next);
     try {
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(next));
+      saveAdminSession(next);
     } catch {
       /* voir ci-dessus */
     }
