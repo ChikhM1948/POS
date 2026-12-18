@@ -553,7 +553,11 @@ export function isValidZakatRate(value: unknown): value is number {
   return typeof value === 'number' && Number.isFinite(value) && value >= 0 && value <= 100;
 }
 
+export const BUSINESS_TYPES = ['retail', 'restaurant', 'cafe', 'fastfood'] as const;
+export type BusinessType = typeof BUSINESS_TYPES[number];
+
 export interface TenantSettingsDTO {
+  businessType?: BusinessType | 'pending';
   name: string;
   slug: string;
   branding: {

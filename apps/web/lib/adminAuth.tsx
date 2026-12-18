@@ -4,6 +4,7 @@ import { createContext, useContext, useEffect, useState, type ReactNode } from '
 import type { UserRole } from '@pos-dz/shared';
 
 export interface AdminSession {
+  businessType?: import('@pos-dz/shared').TenantSettingsDTO['businessType'];
   token: string;
   tenantId: string;
   userId: string;

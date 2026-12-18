@@ -1,6 +1,7 @@
 'use client';
 
 import { useCallback, useEffect, useState } from 'react';
+import { TRIAL_DAYS } from '@pos-dz/shared';
 import { LOCAL_MODE } from '../../lib/localMode';
 import { PasswordInput } from '../../components/PasswordInput';
 
@@ -82,16 +83,16 @@ function Login({ onToken }: { onToken: (t: string) => void }) {
 }
 
 function Console({ token, onSignOut }: { token: string; onSignOut: () => void }) {
-  const [tab, setTab] = useState<'keys' | 'stores' | 'reviews'>('keys');
+  const [tab, setTab] = useState<'clients' | 'keys' | 'stores' | 'reviews'>('keys');
   return (
     <div className="flex flex-col gap-6">
-      <nav className="sticky top-0 z-20 flex items-center gap-1 border-b border-neutral-200 bg-neutral-100 text-sm">
-        {([['keys', "Clés d'activation"], ['stores', 'Magasins'], ['reviews', 'Avis']] as const).map(([id, label]) => (
+      <nav className="sticky top-0 z-20 flex flex-wrap items-center gap-1 border-b border-neutral-200 bg-neutral-100 text-sm">
+        {([['clients', 'Nouveau client'], ['keys', "Clés d'activation"], ['stores', 'Magasins'], ['reviews', 'Avis']] as const).map(([id, label]) => (
           <button key={id} onClick={() => setTab(id)} className={`-mb-px border-b-2 px-4 py-2.5 font-semibold transition ${tab === id ? 'border-brand-600 text-neutral-900' : 'border-transparent text-neutral-500 hover:text-neutral-900'}`}>{label}</button>
         ))}
         <button onClick={onSignOut} className="ms-auto px-4 py-2.5 font-semibold text-neutral-500 transition hover:text-neutral-900">Déconnexion</button>
       </nav>
-      {tab === 'keys' ? <KeysPanel token={token} onSignOut={onSignOut} /> : tab === 'stores' ? <StoresPanel token={token} onSignOut={onSignOut} /> : <ReviewsPanel token={token} onSignOut={onSignOut} />}
+      {tab === 'clients' ? <ClientPanel token={token} /> : tab === 'keys' ? <KeysPanel token={token} onSignOut={onSignOut} /> : tab === 'stores' ? <StoresPanel token={token} onSignOut={onSignOut} /> : <ReviewsPanel token={token} onSignOut={onSignOut} />}
     </div>
   );
 }
@@ -438,4 +439,48 @@ function StoreSelect({ token, value, onChange, className }: { token: string; val
       )}
     </div>
   );
+}
+
+function ClientPanel({ token }: { token: string }) {
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const [client, setClient] = useState<{ key: string; kind: Kind; expiresAt: string }>();
+  async function submit(e: React.FormEvent<HTMLFormElement>) {
+    e.preventDefault();
+    const form = e.currentTarget;
+    const body = JSON.stringify(Object.fromEntries(new FormData(form)));
+    setBusy(true);
+    setClient(undefined);
+    setError('');
+    try {
+      setClient(await call(token, '/admin/clients', { method: 'POST', body }));
+      form.reset();
+    } catch (err) {
+      setError((err as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  }
+  const field = 'mt-2 w-full rounded-xl bg-neutral-100 px-4 py-3 text-sm font-normal';
+  return <section className="max-w-3xl">
+    <h1 className="text-3xl font-bold">Nouveau client</h1>
+    <p className="my-3 text-sm text-neutral-600">Le client choisira son activité lors de sa première connexion à l’administration.</p>
+    <form onSubmit={submit} className="grid gap-5 rounded-2xl bg-white p-6 text-sm font-semibold sm:grid-cols-2">
+      <label>Nom du commerce<input className={field} name="businessName" required maxLength={120} /></label>
+      <label>Nom du responsable<input className={field} name="adminName" required maxLength={120} /></label>
+      <label>Email ou téléphone<input className={field} name="email" required autoComplete="off" /></label>
+      <label>Mot de passe<PasswordInput className={field} name="password" required minLength={6} placeholder="6 caractères minimum" autoComplete="new-password" /></label>
+      <label>Licence<select className={field} name="kind">
+        <option value="trial">Essai de {TRIAL_DAYS} jours dès la création</option>
+        <option value="lifetime">À vie</option>
+      </select></label>
+      <button disabled={busy} className="self-end rounded-xl bg-brand-700 px-4 py-3 text-white disabled:opacity-50">{busy ? 'Création…' : 'Créer le compte et activer la clé'}</button>
+    </form>
+    {error && <p role="alert" className="mt-4 text-red-700">{error}</p>}
+    {client && <div role="status" className="mt-4 rounded-xl bg-emerald-50 p-5 text-emerald-900">
+      <strong>Compte créé · {client.kind === 'trial' ? 'Essai jusqu’au ' + fmt(client.expiresAt) : 'Licence à vie'}</strong>
+      <code className="my-2 block select-all">{client.key}</code>
+      <p>Clé déjà activée. Le client se connecte sur /admin avec son identifiant et son mot de passe.</p>
+    </div>}
+  </section>;
 }

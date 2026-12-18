@@ -4,6 +4,7 @@ import { useEffect, useState, type ReactNode } from 'react';
 import { AdminSessionProvider, useAdminAuth } from '../../lib/adminAuth';
 import { AdminLoginForm } from '../../components/admin/AdminLoginForm';
 import { AdminSetupForm } from '../../components/admin/AdminSetupForm';
+import { BusinessChoice } from '../../components/admin/BusinessChoice';
 import { AdminShell } from '../../components/admin/AdminShell';
 import { useTranslation } from '../../lib/i18n/LanguageContext';
 import { LOCAL_MODE, fetchLocalInfo } from '../../lib/localMode';
@@ -37,6 +38,7 @@ function Gate({ children }: { children: ReactNode }) {
       <AdminSetupForm onSwitchToLogin={() => setMode('login')} />
     );
   }
+  if (session.role === 'store_admin' && session.businessType === 'pending') return <BusinessChoice />;
   return <AdminShell>{children}</AdminShell>;
 }
 

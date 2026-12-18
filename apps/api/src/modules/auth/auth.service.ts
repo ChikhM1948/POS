@@ -5,7 +5,8 @@ import { Tenant } from '../../models/Tenant';
 import { Store } from '../../models/Store';
 import { env } from '../../config/env';
 import { Types } from 'mongoose';
-import { getTenantLicenseStatus, redeemKey, statusOf } from '../license/license.service';
+import { License } from '../../models/License';
+import { generateKeys, getTenantLicenseStatus, redeemKey, statusOf } from '../license/license.service';
 import { PERMISSION_VIEW_PURCHASE_PRICE, TRIAL_DAYS, normalizeIdentifier, parseIdentifier } from '@pos-dz/shared';
 import type { AuthResult, JwtClaims, SignupInput } from '@pos-dz/shared';
 
@@ -37,7 +38,7 @@ function slugify(input: string): string {
  * administrateur (`store_admin`) en une seule opération, avant toute session existante. C'est ce
  * compte qui pourra ensuite provisionner les caissiers/gestionnaires de stock via /users.
  */
-export async function signupTenant(input: SignupInput): Promise<AuthResult> {
+export async function signupTenant(input: SignupInput, provision?: { tenantId: Types.ObjectId }): Promise<AuthResult> {
   const identifier = parseIdentifier(input.email);
   if (!identifier) {
     throw Object.assign(new Error('Saisissez une adresse email ou un numéro de téléphone valide.'), { status: 400 });
@@ -61,7 +62,7 @@ export async function signupTenant(input: SignupInput): Promise<AuthResult> {
 
   // La clé est consommée AVANT la création du commerce (une clé invalide ne laisse rien derrière elle) ;
   // elle est liée à l'_id pré-généré du futur tenant.
-  const tenantId = new Types.ObjectId();
+  const tenantId = provision?.tenantId ?? new Types.ObjectId();
   // Clé facultative : sans clé, le commerce démarre un essai gratuit (TRIAL_DAYS) sans clé à saisir.
   const license = input.activationKey?.trim()
     ? await redeemKey(input.activationKey, `tenant:${tenantId}`, String(tenantId))
@@ -72,6 +73,7 @@ export async function signupTenant(input: SignupInput): Promise<AuthResult> {
 
   const tenant = await Tenant.create({
     _id: tenantId,
+    businessType: provision ? 'pending' : undefined,
     license,
     status: license.kind === 'trial' ? 'trial' : 'active',
     name: businessName,
@@ -141,7 +143,8 @@ export async function loginWithPassword(tenantId: string | undefined, email: str
     tv: user.tokenVersion ?? 0,
   };
   const license = await getTenantLicenseStatus(claims.tenantId);
-  return { token: signToken(claims), tenantId: String(user.tenantId), license, user: { id: user._id, name: user.name, role: user.role, canViewPurchasePrice: canViewPurchasePrice(user) } };
+  const tenant = await Tenant.findById(claims.tenantId).select('businessType').lean();
+  return { businessType: tenant?.businessType, token: signToken(claims), tenantId: String(user.tenantId), license, user: { id: user._id, name: user.name, role: user.role, canViewPurchasePrice: canViewPurchasePrice(user) } };
 }
 
 /**
@@ -206,4 +209,20 @@ export async function loginWithPin(tenantId: string, storeId: string, pinCode: s
     }
   }
   return null;
+}
+
+export async function provisionClient(input: SignupInput, kind: 'trial' | 'lifetime') {
+  const tenantId = new Types.ObjectId();
+  const [{ key }] = await generateKeys(1, kind, undefined, input.businessName, String(tenantId));
+  try {
+    const result = await signupTenant({ ...input, activationKey: key }, { tenantId });
+    return { tenantId, key, kind, expiresAt: result.license?.expiresAt };
+  } catch (error) {
+    // MongoDB autonome ne prend pas en charge les transactions multi-documents.
+    await Promise.all([
+      User.deleteMany({ tenantId }), Store.deleteMany({ tenantId }),
+      Tenant.deleteOne({ _id: tenantId }), License.deleteOne({ key, assignedTenantId: tenantId }),
+    ]);
+    throw error;
+  }
 }

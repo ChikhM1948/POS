@@ -1,6 +1,7 @@
 'use client';
 
 import Link from 'next/link';
+import { businessLabels } from '../../lib/business';
 import { usePathname } from 'next/navigation';
 import { useEffect, useState, type ReactNode } from 'react';
 import { adminFetch } from '../../lib/adminApi';
@@ -44,7 +45,8 @@ const NAV: NavItem[] = [
 
 export function AdminShell({ children }: { children: ReactNode }) {
   const { session, logout } = useAdminAuth();
-  const { t } = useTranslation();
+  const { t, locale } = useTranslation();
+  const activity = session?.businessType;
   const pathname = usePathname();
   const [alerts, setAlerts] = useState<StockAlertsDTO | null>(null);
 
@@ -123,7 +125,7 @@ export function AdminShell({ children }: { children: ReactNode }) {
         <header className="sticky top-0 z-20 flex flex-wrap items-center justify-between gap-2 border-b border-neutral-200 bg-white px-4 py-2.5 sm:px-6 print:hidden">
           <div className="text-sm">
             <p className="font-medium text-neutral-900">{session?.name}</p>
-            <p className="text-xs text-neutral-600">{session ? t(`roles.${session.role}`) : ''}</p>
+            <p className="text-xs text-neutral-600">{session ? t(`roles.${session.role}`) : ''}{activity && activity !== 'pending' && ' · ' + businessLabels(locale === 'ar')[activity]}</p>
           </div>
           <div className="flex items-center gap-2">
             <LanguageSwitcher />

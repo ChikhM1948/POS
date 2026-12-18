@@ -18,6 +18,7 @@ export function validateBranding(b: UpdateTenantSettingsInput['branding']): stri
 
 function toDTO(t: any): TenantSettingsDTO {
   return {
+    businessType: t.businessType,
     name: t.name,
     slug: t.slug,
     branding: {

@@ -1,3 +1,5 @@
+import { BUSINESS_TYPES } from '@pos-dz/shared';
+import { businessLabels } from '../../lib/business';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { SaleLine } from '@pos-dz/shared';
 
@@ -19,7 +21,8 @@ function browserPrint(ticket: string) {
 }
 
 export function useKitchen(scope: string, ar: boolean, cashier: string, lines: SaleLine[], db: OfflineDB | null) {
-  const modes = ar ? ['متجر','مطعم','مقهى','وجبات سريعة'] : ['Commerce','Restaurant','Café','Fast-food'];
+  const labels = businessLabels(ar);
+  const modes = BUSINESS_TYPES.map(type => labels[type]);
   const [draft, setOrder] = useState<KitchenOrder>({ mode: '0', label: '' });
   const [printer, setPrinter] = useState('');
   const [printers, setPrinters] = useState<string[]>([]);

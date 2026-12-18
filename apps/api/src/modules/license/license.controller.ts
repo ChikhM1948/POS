@@ -1,3 +1,5 @@
+import { provisionClient } from '../auth/auth.service';
+import { str } from '../../middleware/sanitize';
 import { SUBSCRIPTION_PRICE_DZD } from '@pos-dz/shared';
 import { Types } from 'mongoose';
 import { Tenant } from '../../models/Tenant';
@@ -46,6 +48,19 @@ licenseRouter.post('/admin/login', asyncHandler(async (req: Request, res: Respon
   const { email, password } = req.body ?? {};
   if (!email || !password) return res.status(400).json({ error: 'email et password sont requis.' });
   res.json(await loginPlatformAdmin(String(email), String(password), req.ip ?? ''));
+}));
+
+licenseRouter.post('/admin/clients', requirePlatformAdmin, asyncHandler(async (req: Request, res: Response) => {
+  const businessName = str(req.body?.businessName)?.trim();
+  const adminName = str(req.body?.adminName)?.trim();
+  const email = str(req.body?.email)?.trim();
+  const password = str(req.body?.password);
+  const kind = req.body?.kind;
+  if (!businessName || !adminName || !email || businessName.length > 120 || adminName.length > 120 ||
+      !password || password.length < 6 || (kind !== 'trial' && kind !== 'lifetime')) {
+    return res.status(400).json({ error: 'Vérifiez les coordonnées, le mot de passe et la licence.' });
+  }
+  res.status(201).json(await provisionClient({ businessName, adminName, email, password }, kind));
 }));
 
 licenseRouter.get('/admin/keys', requirePlatformAdmin, asyncHandler(async (req: Request, res: Response) => {

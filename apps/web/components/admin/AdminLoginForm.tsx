@@ -43,8 +43,8 @@ export function AdminLoginForm({ onSwitchToSetup }: Props) {
         const body = await res.json().catch(() => ({}));
         throw new Error(body.error ?? t('adminLogin.errorDefault'));
       }
-      const { token, user, tenantId: resolvedTenantId } = await res.json();
-      login({ token, tenantId: resolvedTenantId ?? tenantId, userId: user.id, name: user.name, role: user.role, canViewPurchasePrice: user.canViewPurchasePrice });
+      const { businessType, token, user, tenantId: resolvedTenantId } = await res.json();
+      login({ businessType, token, tenantId: resolvedTenantId ?? tenantId, userId: user.id, name: user.name, role: user.role, canViewPurchasePrice: user.canViewPurchasePrice });
     } catch (err) {
       setError(err instanceof Error ? err.message : t('adminLogin.errorGeneric'));
     } finally {

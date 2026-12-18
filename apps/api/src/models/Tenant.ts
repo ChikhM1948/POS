@@ -1,6 +1,9 @@
 import { Schema, model, Document } from 'mongoose';
 
+import { BUSINESS_TYPES, type BusinessType } from '@pos-dz/shared';
+
 export interface ITenant extends Document {
+  businessType?: BusinessType | 'pending';
   name: string;
   slug: string;
   branding: {
@@ -37,6 +40,7 @@ export interface ITenant extends Document {
 
 const TenantSchema = new Schema<ITenant>(
   {
+    businessType: { type: String, enum: [...BUSINESS_TYPES, 'pending'] },
     name: { type: String, required: true },
     slug: { type: String, required: true, unique: true, lowercase: true, trim: true },
     branding: {

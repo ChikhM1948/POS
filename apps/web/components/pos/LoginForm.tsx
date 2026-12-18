@@ -1,5 +1,6 @@
 'use client';
 
+import { BUSINESS_TYPES } from '@pos-dz/shared';
 import { useEffect, useState } from 'react';
 import { BrandMark } from '../BrandMark';
 import { PasswordInput } from '../PasswordInput';
@@ -103,6 +104,10 @@ export function LoginForm({ onLogin }: { onLogin: (session: Session) => void }) 
         if (tenantRes.ok) {
           const { tenant } = await tenantRes.json();
           syncEnabled = tenant?.syncEnabled ?? true;
+          const mode = BUSINESS_TYPES.indexOf(tenant?.businessType);
+          if (mode >= 0) {
+            localStorage.setItem(`mode:${user.tenantId ?? cfg.tenantId}:${user.storeId ?? cfg.storeId}`, String(mode));
+          }
         }
       } catch {
         // hors-ligne juste après la connexion — voir commentaire ci-dessus
