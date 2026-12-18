@@ -109,7 +109,7 @@ export async function startLocalServer(opts: LocalServerOptions): Promise<{ clos
   const backup = new BackupManager(db, dbFile, opts.nativeBinding, opts.onRestartRequired ?? (() => undefined));
   // CloudSync et LicenseManager se référencent mutuellement (URL du serveur / données d'essai) : liaison paresseuse.
   const cloud = new CloudSync(db, () => license.trialInfo());
-  const license: LicenseManager = new LicenseManager(db, () => cloud.status().url);
+  const license: LicenseManager = new LicenseManager(db, () => cloud.status().url, async () => (await cloud.desktopRequest({ leaseOnly: true })).license);
   const ctx: Ctx = { db, jwtSecret: loadJwtSecret(db), cloud, backup, license };
   ctx.cloud.start();
   license.start();

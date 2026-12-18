@@ -1,7 +1,7 @@
 import { Router } from 'express';
 import bcrypt from 'bcryptjs';
 import type { CreateUserInput, StoreDTO, TenantSettingsDTO, UpdateTenantSettingsInput, UpdateUserInput, UserDTO } from '@pos-dz/shared';
-import { DEFAULT_ZAKAT_RATE_PERCENT, isValidZakatRate } from '@pos-dz/shared';
+import { BUSINESS_TYPES, DEFAULT_ZAKAT_RATE_PERCENT, isValidZakatRate } from '@pos-dz/shared';
 import { Ctx, HttpError, bool, handler, newId, nowIso, requireRole } from '../util';
 import { PERMISSION_VIEW_PURCHASE_PRICE } from '../constants';
 import { normalizeIdentifier } from '../identifier';
@@ -23,7 +23,7 @@ function tenantDTO(t: any): TenantSettingsDTO {
   const legal = JSON.parse(t.legal);
   return {
     name: t.name,
-    slug: t.slug,
+    slug: t.slug, businessType: t.business_type ?? undefined,
     branding: {
       logoUrl: branding.logoUrl,
       primaryColor: branding.primaryColor ?? '#0f172a',
@@ -47,6 +47,13 @@ export function tenantRouter({ db }: Ctx) {
     const t = db.prepare('SELECT * FROM tenants WHERE id = ?').get(req.auth!.tenantId);
     if (!t) throw new HttpError(404, 'Commerce introuvable.');
     res.json({ tenant: tenantDTO(t) });
+  }));
+  router.patch('/business-type', requireRole('store_admin'), handler((req, res) => {
+    const choice = req.body?.businessType;
+    if (!BUSINESS_TYPES.includes(choice)) throw new HttpError(400, 'Activité invalide.');
+    db.prepare("UPDATE tenants SET business_type=?, updated_at=? WHERE id=? AND business_type='pending'").run(choice, nowIso(), req.auth!.tenantId);
+    const row = db.prepare('SELECT business_type AS businessType FROM tenants WHERE id=?').get(req.auth!.tenantId);
+    res.json(row);
   }));
   router.patch('/', requireRole('store_admin', 'super_admin'), handler((req, res) => {
     const input = (req.body ?? {}) as UpdateTenantSettingsInput;

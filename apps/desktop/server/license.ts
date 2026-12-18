@@ -21,7 +21,7 @@ export const DEFAULT_API_URL = (process.env.POS_API_URL ?? '').replace(/\/+$/, '
 export const DEFAULT_UPDATE_URL = (process.env.POS_UPDATE_URL ?? '').replace(/\/+$/, '');
 
 export class LicenseManager {
-  constructor(private db: Db, private cloudUrl: () => string | undefined) {}
+  constructor(private db: Db, private cloudUrl: () => string | undefined, private cloudLease?: () => Promise<SignedLicense>) {}
 
   private getMeta(key: string): string | undefined {
     return (this.db.prepare('SELECT value FROM app_meta WHERE key = ?').get(key) as { value: string } | undefined)?.value;
@@ -123,6 +123,15 @@ export class LicenseManager {
    * Internet il ne fait rien — le poste continue jusqu'à la fin du bail. `force` : bouton « Renouveler ».
    * Un refus explicite du serveur (404/409) verrouille le poste ; une erreur réseau ne le verrouille jamais.
    */
+  acceptCloud(license: SignedLicense) {
+    if (!license || !this.verifySignature(license) || !(this.signedEnd(license) > this.now())) {
+      throw new HttpError(409, 'Licence expirée ou signature invalide. Vérifiez la configuration du poste.');
+    }
+    this.setMeta('license', JSON.stringify(license));
+    this.setMeta('license_denied', '');
+    this.setMeta('license_checked_at', String(this.now()));
+  }
+
   async renew(force = false): Promise<LicenseStatusDTO> {
     const l = this.current();
     const base = this.cloudUrl() || DEFAULT_API_URL;
@@ -134,6 +143,13 @@ export class LicenseManager {
       ? this.now() - lastCheck > DAY_MS
       : this.signedEnd(l) - this.now() <= LICENSE_RENEW_BELOW_DAYS * DAY_MS;
     if (!force && !due) return this.status();
+    if (this.getMeta('cloud_owner')) {
+      try {
+        if (!this.cloudLease) throw new HttpError(502, 'Renouvellement indisponible.');
+        this.acceptCloud(await this.cloudLease());
+      } catch (err) { if (force) throw err; }
+      return this.status();
+    }
     let res: Response;
     try {
       res = await netFetch(`${base}/license/renew`, {

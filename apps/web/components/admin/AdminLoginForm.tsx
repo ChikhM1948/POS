@@ -16,28 +16,44 @@ interface Props {
 
 /** Login back-office standard (email + mot de passe) — distinct du login PIN de la caisse. */
 export function AdminLoginForm({ onSwitchToSetup }: Props) {
-  const { t } = useTranslation();
+  const { t, locale } = useTranslation();
+  const ar = locale === 'ar';
+  const [importCloud, setImportCloud] = useState(false);
+  const [needsUrl, setNeedsUrl] = useState(false);
+  const [serverUrl, setServerUrl] = useState('');
+  const [ready, setReady] = useState(!LOCAL_MODE);
   const { login } = useAdminAuth();
   const [tenantId, setTenantId] = useState('');
-  const [email, setEmail] = useState('');
-  const [password, setPassword] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
 
   useEffect(() => {
-    if (!LOCAL_MODE) return;
-    fetchLocalInfo().then((info) => info.tenantId && setTenantId(info.tenantId));
+    if (!LOCAL_MODE) {
+      const id = new URLSearchParams(window.location.search).get('commerce');
+      if (id && /^[a-f0-9]{24}$/i.test(id)) setTenantId(id);
+      return;
+    }
+    fetchLocalInfo().then((info) => {
+      if (info.tenantId) setTenantId(info.tenantId);
+      setImportCloud(!info.configured);
+      setNeedsUrl(!info.configured && !info.serverConfigured);
+      setReady(true);
+    });
   }, []);
 
-  async function handleSubmit(e: React.FormEvent) {
+  async function handleSubmit(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault();
+    // Lire aussi les valeurs remplies par un gestionnaire de mots de passe.
+    const form = new FormData(e.currentTarget);
+    const email = String(form.get('email') ?? '').trim();
+    const password = String(form.get('password') ?? '');
     setError(null);
     setLoading(true);
     try {
       const res = await fetch(`${API_BASE_URL}/auth/login`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ tenantId: tenantId || undefined, email, password }),
+        body: JSON.stringify({ tenantId: tenantId || undefined, email, password, ...(importCloud ? { importCloud, serverUrl } : {}) }),
       });
       if (!res.ok) {
         const body = await res.json().catch(() => ({}));
@@ -69,11 +85,18 @@ export function AdminLoginForm({ onSwitchToSetup }: Props) {
           </div>
         </div>
 
+        {importCloud && <p className="text-sm text-neutral-600">
+          {ar ? 'سجّل الدخول بحساب المدير المفعّل لاستيراد متجرك. يلزم الإنترنت في المرة الأولى.' : 'Connectez-vous avec le compte administrateur activé pour importer votre commerce. Internet est requis la première fois.'}
+        </p>}
+        {needsUrl && <label className="flex flex-col gap-1 text-sm font-medium">
+          {ar ? 'عنوان خادم المتجر الموثوق' : 'Adresse du serveur API de confiance'}
+          <input required type="url" dir="ltr" placeholder="https://api.exemple.dz" value={serverUrl}
+            onChange={e => setServerUrl(e.target.value)} className="rounded-xl bg-neutral-100 px-3 py-2" />
+        </label>}
         <label className="flex flex-col gap-1 text-sm font-medium text-neutral-700">
           {t('adminLogin.emailLabel')}
           <input
-            value={email}
-            onChange={(e) => setEmail(e.target.value)}
+            name="email"
             placeholder={t('adminLogin.emailPlaceholder')}
             type="text"
             inputMode="email"
@@ -87,8 +110,7 @@ export function AdminLoginForm({ onSwitchToSetup }: Props) {
           <label htmlFor="admin-login-password">{t('adminLogin.passwordLabel')}</label>
           <PasswordInput
             id="admin-login-password"
-            value={password}
-            onChange={(e) => setPassword(e.target.value)}
+            name="password"
             placeholder={t('adminLogin.passwordPlaceholder')}
             autoComplete="current-password"
             className="rounded-xl border border-transparent bg-black/[0.05] px-3.5 py-2.5 text-sm text-neutral-900 placeholder:text-neutral-400 focus:bg-white focus:border-brand-500/40"
@@ -96,6 +118,13 @@ export function AdminLoginForm({ onSwitchToSetup }: Props) {
           />
         </div>
 
+        {!LOCAL_MODE && (error || tenantId) && (
+          <label className="flex flex-col gap-1 text-sm">
+            {ar ? 'معرّف المتجر عند استخدام نفس الحساب في عدة متاجر (اختياري)' : 'Si plusieurs commerces partagent cet identifiant, indiquez le code du commerce (facultatif).'}
+            <input name="commerce" dir="ltr" autoComplete="off" value={tenantId} pattern="[a-fA-F0-9]{24}"
+              onChange={e => setTenantId(e.target.value.trim())} className="rounded-xl bg-neutral-100 px-3 py-2" />
+          </label>
+        )}
         {error && (
           <p className="rounded-xl bg-red-50 px-3.5 py-2.5 text-sm text-red-700" role="alert">
             {error}
@@ -103,14 +132,14 @@ export function AdminLoginForm({ onSwitchToSetup }: Props) {
         )}
 
         <button
-          disabled={loading}
+          disabled={loading || !ready}
           type="submit"
           className="mt-1 flex items-center justify-center rounded-xl bg-brand-600 py-3 text-[15px] font-semibold text-white shadow-card transition hover:bg-brand-700 disabled:cursor-not-allowed disabled:opacity-50"
         >
           {loading ? t('adminLogin.submitting') : t('adminLogin.submit')}
         </button>
 
-        {!LOCAL_MODE && (
+        {(!LOCAL_MODE || importCloud) && (
         <button
           type="button"
           onClick={onSwitchToSetup}

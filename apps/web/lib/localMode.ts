@@ -6,6 +6,7 @@ export const LOCAL_MODE = process.env.NEXT_PUBLIC_LOCAL_MODE === '1';
 
 export interface LocalInfo {
   configured: boolean;
+  serverConfigured?: boolean;
   tenantId?: string;
   storeId?: string;
   businessName?: string;

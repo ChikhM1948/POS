@@ -103,6 +103,7 @@ CREATE TABLE IF NOT EXISTS deleted_records (
   id TEXT PRIMARY KEY, tenant_id TEXT NOT NULL, kind TEXT NOT NULL, ref_id TEXT NOT NULL, deleted_at TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_deleted_records ON deleted_records (tenant_id, kind, deleted_at);
+CREATE TABLE IF NOT EXISTS cloud_imports (entity TEXT NOT NULL, row_id TEXT NOT NULL, stamp TEXT NOT NULL, PRIMARY KEY(entity,row_id));
 CREATE TABLE IF NOT EXISTS app_meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
 `;
 
@@ -116,6 +117,7 @@ export function openDatabase(file: string, nativeBinding?: string): Db {
   const cols = (table: string) => (db.prepare(`PRAGMA table_info(${table})`).all() as { name: string }[]).map((c) => c.name);
   // Migration additive : les anciens comptes gardent leur identifiant et leurs sessions (version 0).
   // Retour arrière applicatif possible en conservant ces colonnes, sans supprimer de données.
+  if (!cols("tenants").includes("business_type")) db.exec("ALTER TABLE tenants ADD COLUMN business_type TEXT");
   const userCols = cols('users');
   if (!userCols.includes('phone')) db.exec('ALTER TABLE users ADD COLUMN phone TEXT');
   if (!userCols.includes('token_version')) db.exec('ALTER TABLE users ADD COLUMN token_version INTEGER NOT NULL DEFAULT 0');

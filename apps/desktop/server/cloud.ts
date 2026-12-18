@@ -1,3 +1,6 @@
+import { importRecords } from './desktopImport';
+import { protectPassword, readPassword } from './cloudSecret';
+import type { LicenseManager } from './license';
 import bcrypt from 'bcryptjs';
 import { normalizeIdentifier } from './identifier';
 import { createHash } from 'node:crypto';
@@ -37,7 +40,7 @@ const TABLES: TableSpec[] = [
   {
     table: 'tenants', ts: 'updated_at', batch: 5,
     map: (r) => ['tenants', {
-      _id: oid(r.id), name: r.name, slug: r.slug, branding: json(r.branding), legal: json(r.legal),
+      _id: oid(r.id), name: r.name, slug: r.slug, businessType: r.business_type ?? undefined, branding: json(r.branding), legal: json(r.legal),
       plan: r.plan, status: r.status, syncEnabled: true, createdAt: r.created_at, updatedAt: r.updated_at,
     }],
   },
@@ -160,7 +163,7 @@ export class CloudSync {
   private pendingSql(spec: TableSpec) {
     const c = this.cursor(spec.table);
     const scope = spec.table === 'tenants' ? 'id IS NOT NULL' : '1=1';
-    return { c, where: `${scope} AND (${spec.ts} > @ts OR (${spec.ts} = @ts AND id > @id))` };
+    return { c, where: `${scope} AND NOT EXISTS (SELECT 1 FROM cloud_imports i WHERE i.entity='${spec.table}' AND i.row_id=${spec.table}.id AND i.stamp=${spec.table}.${spec.ts}) AND (${spec.ts} > @ts OR (${spec.ts} = @ts AND id > @id))` };
   }
 
   status(): CloudStatus {
@@ -183,24 +186,122 @@ export class CloudSync {
     };
   }
 
-  private async http(path: string, body: unknown, token?: string): Promise<{ status: number; data: any }> {
+  private async http(path: string, body: unknown, token?: string, timeout = REQUEST_TIMEOUT_MS): Promise<{ status: number; data: any }> {
     const res = await netFetch(`${this.getMeta('cloud_url')}${path}`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', ...(token ? { Authorization: `Bearer ${token}` } : {}) },
       body: JSON.stringify(body),
-      signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+      redirect: 'error', signal: AbortSignal.timeout(timeout),
     });
     return { status: res.status, data: await res.json().catch(() => ({})) };
+  }
+
+  private memoryPassword?: string;
+
+  async install(url: string, email: string, password: string, license: LicenseManager) {
+    const empty = () => {
+      if (this.db.prepare('SELECT 1 FROM tenants LIMIT 1').get() || this.getMeta('license') || this.getMeta('cloud_url')) {
+        throw new HttpError(409, 'Ce poste est déjà configuré. Aucune donnée remplacée.');
+      }
+    };
+    empty();
+    if (!/^https:\/\//i.test(url) && !/^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/.test(url)) {
+      throw new HttpError(400, 'Adresse HTTPS du serveur requise.');
+    }
+    const post = async (path: string, body: unknown, token?: string) => {
+      let res: Response;
+      try {
+        res = await netFetch(url + path, { method: 'POST', redirect: 'error', signal: AbortSignal.timeout(90000),
+          headers: { 'Content-Type': 'application/json', ...(token ? { Authorization: 'Bearer ' + token } : {}) },
+          body: JSON.stringify(body) });
+      } catch { throw new HttpError(502, 'Serveur inaccessible. Vérifiez Internet et l’adresse du serveur.'); }
+      const data: any = await res.json().catch(() => null);
+      if (!res.ok || !data) throw new HttpError(res.ok ? 502 : res.status, data?.error ?? 'Serveur incompatible. Mettez à jour l’API.');
+      return data;
+    };
+    const login = await post('/auth/login', { email, password });
+    if (!login.token || login.user?.role !== 'store_admin') throw new HttpError(403, 'Compte administrateur du commerce requis.');
+    const data = await post('/sync/desktop', {}, login.token);
+    if (data.tenant?._id !== login.tenantId || data.owner?._id !== login.user.id) throw new HttpError(409, 'Compte incohérent.');
+    const hash = await bcrypt.hash(password, 10);
+    const secret = protectPassword(password);
+    this.db.transaction(() => {
+      empty();
+      license.acceptCloud(data.license);
+      importRecords(this.db, data, hash);
+      this.setMeta('cloud_url', url);
+      this.setMeta('cloud_owner', login.user.id);
+      this.setMeta('cloud_email', data.owner.email);
+      this.setMeta('cloud_token', login.token);
+      this.setMeta('cloud_password', secret);
+      this.setMeta('cloud_since', data.serverTime);
+    })();
+    this.memoryPassword = secret ? undefined : password;
+    return this.db.prepare('SELECT * FROM users WHERE id=?').get(login.user.id);
+  }
+
+  // Un mot de passe changé sur le web ne doit pas exiger de réinstaller le commerce.
+  async checkOwner(user: any, password: string, validLocal: boolean) {
+    if (user.id !== this.getMeta('cloud_owner')) return validLocal;
+    if (this.getMeta('cloud_previous_password')) return validLocal;
+    let result;
+    try {
+      result = await this.http('/auth/login', { email: user.email, tenantId: user.tenant_id, password }, undefined, 5000);
+    } catch { return validLocal; }
+    const { status, data } = result;
+    if (status >= 500) return validLocal;
+    if (status !== 200 || !data.token || data.user?.id !== user.id || data.tenantId !== user.tenant_id ||
+        data.user.role !== 'store_admin') return false;
+    const hash = validLocal ? user.password_hash : await bcrypt.hash(password, 10);
+    const secret = protectPassword(password);
+    this.db.transaction(() => {
+      if (!validLocal) {
+        const changed = this.db.prepare('UPDATE users SET password_hash=?, token_version=token_version+1 WHERE id=? AND token_version=? AND active=1')
+          .run(hash, user.id, user.token_version);
+        if (!changed.changes) throw new HttpError(409, 'Compte modifié. Reconnectez-vous.');
+        user.token_version++;
+      }
+      this.setMeta('cloud_password', secret);
+      this.setMeta('cloud_token', data.token);
+    })();
+    this.memoryPassword = secret ? undefined : password;
+    return true;
+  }
+
+  async desktopRequest(body: object) {
+    let token = this.getMeta('cloud_token') ?? await this.login();
+    let res = await this.http('/sync/desktop', body, token);
+    if (res.status === 401) {
+      token = await this.login();
+      res = await this.http('/sync/desktop', body, token);
+    }
+    if (res.status === 402) this.setMeta('license_denied', this.licenseKey());
+    if (res.status !== 200) throw new HttpError(res.status, res.data.error ?? 'Synchronisation refusée.');
+    return res.data;
+  }
+
+  private async pullDesktop() {
+    const owner = this.getMeta('cloud_owner');
+    if (!owner) return;
+    const data = await this.desktopRequest({ since: this.getMeta('cloud_since') });
+    if (owner !== this.getMeta('cloud_owner') || data.owner._id !== owner ||
+        !this.db.prepare('SELECT 1 FROM tenants WHERE id=?').get(data.tenant._id)) throw new Error('Commerce différent.');
+    // Ne jamais écraser une saisie effectuée pendant le téléchargement.
+    if (this.status().pending) return;
+    this.db.transaction(() => {
+      importRecords(this.db, data);
+      this.setMeta('cloud_since', data.serverTime);
+    })();
   }
 
   private async login(): Promise<string> {
     const tenant = this.db.prepare('SELECT id FROM tenants LIMIT 1').get() as { id: string };
     let { status, data } = await this.http('/auth/login', {
-      tenantId: oid(tenant.id), email: this.getMeta('cloud_email'), password: this.getMeta('cloud_password'),
+      tenantId: oid(tenant.id), email: this.getMeta('cloud_email'), password: this.memoryPassword ?? readPassword(this.getMeta('cloud_password')),
     });
     if (status === 401 && this.getMeta('cloud_previous_password')) {
       ({ status, data } = await this.http('/auth/login', {
-        tenantId: oid(tenant.id), email: this.getMeta('cloud_email'), password: this.getMeta('cloud_previous_password'),
+        tenantId: oid(tenant.id), email: this.getMeta('cloud_email'), password: readPassword(this.getMeta('cloud_previous_password')),
       }));
     } else if (status === 200) {
       this.setMeta('cloud_previous_password', undefined);
@@ -230,6 +331,7 @@ export class CloudSync {
 
   /** Relie ce poste au cloud avec le compte administrateur local (mêmes identifiants des deux côtés). */
   async connect(input: { url?: string; email?: string; password?: string }): Promise<CloudStatus> {
+    if (this.getMeta('cloud_owner')) throw new HttpError(409, 'Commerce déjà lié au serveur.');
     const url = String(input.url ?? '').trim().replace(/\/+$/, '');
     const email = normalizeIdentifier(input.email ?? '');
     const password = String(input.password ?? '');
@@ -267,6 +369,7 @@ export class CloudSync {
   }
 
   disconnect() {
+    if (this.getMeta('cloud_owner')) throw new HttpError(409, 'Ce compte utilise la licence en ligne.');
     for (const spec of TABLES) this.setMeta(`cloud_cursor_${spec.table}`, undefined);
     for (const k of ['cloud_url', 'cloud_email', 'cloud_password', 'cloud_previous_password', 'cloud_token', 'cloud_last_sync', 'cloud_last_error']) this.setMeta(k, undefined);
   }
@@ -308,9 +411,10 @@ export class CloudSync {
       res = await this.http('/sync/replicate', { records }, token);
     }
     if (res.status !== 200) throw new Error(res.data.error ?? `Réplication refusée (${res.status}).`);
+    if (Object.values(res.data.result ?? {}).some((r: any) => r.rejected)) throw new Error('Enregistrements refusés par le serveur.');
     const account = records.users?.find((user) => user.email === this.getMeta('cloud_email'));
     if (account && res.data.result?.users?.rejected === 0 && this.getMeta('cloud_previous_password')) {
-      const password = this.getMeta('cloud_password');
+      const password = readPassword(this.getMeta('cloud_password'));
       if (password && await bcrypt.compare(password, account.passwordHash)) this.setMeta('cloud_previous_password', undefined);
     }
   }
@@ -331,11 +435,16 @@ export class CloudSync {
             (records[collection] ??= []).push(doc);
           }
           await this.replicate(records);
+          if (this.getMeta('cloud_owner')) {
+            const remember = this.db.prepare('INSERT OR REPLACE INTO cloud_imports VALUES (?,?,?)');
+            for (const row of rows) remember.run(spec.table, row.id, row[spec.ts]);
+          }
           const last = rows[rows.length - 1];
           this.setMeta(`cloud_cursor_${spec.table}`, JSON.stringify({ ts: last[spec.ts], id: last.id }));
           if (rows.length < spec.batch) break;
         }
       }
+      await this.pullDesktop();
       this.setMeta('cloud_last_sync', nowIso());
       this.setMeta('cloud_last_error', undefined);
     } catch (err) {

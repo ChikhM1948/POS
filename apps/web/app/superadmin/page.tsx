@@ -197,7 +197,9 @@ function StoresPanel({ token, onSignOut }: { token: string; onSignOut: () => voi
           <tbody>
             {stores.map((s) => (
               <tr key={s.id} className="border-t border-black/[0.06] transition hover:bg-black/[0.02] align-top">
-                <td className="px-4 py-3"><div className="font-medium text-neutral-900">{s.name}</div><div className="text-xs text-neutral-400">{s.slug}</div></td>
+                <td className="px-4 py-3"><div className="font-medium text-neutral-900">{s.name}</div><div className="text-xs text-neutral-400">{s.slug}</div>
+                  <a href={'/admin?commerce=' + s.id} className="text-xs text-brand-700 underline">Lien de connexion du commerce</a>
+                  <code className="block select-all text-xs">{s.id}</code></td>
                 <td className="px-4 py-3">{s.status}</td>
                 <td className="px-4 py-3">{s.license ? kindLabel(s.license.kind) : '-'}</td>
                 <td className="px-4 py-3">{fmt(s.license?.expiresAt)}</td>
@@ -444,7 +446,7 @@ function StoreSelect({ token, value, onChange, className }: { token: string; val
 function ClientPanel({ token }: { token: string }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
-  const [client, setClient] = useState<{ key: string; kind: Kind; expiresAt: string }>();
+  const [client, setClient] = useState<{ tenantId: string; key: string; kind: Kind; expiresAt: string }>();
   async function submit(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault();
     const form = e.currentTarget;
@@ -480,7 +482,8 @@ function ClientPanel({ token }: { token: string }) {
     {client && <div role="status" className="mt-4 rounded-xl bg-emerald-50 p-5 text-emerald-900">
       <strong>Compte créé · {client.kind === 'trial' ? 'Essai jusqu’au ' + fmt(client.expiresAt) : 'Licence à vie'}</strong>
       <code className="my-2 block select-all">{client.key}</code>
-      <p>Clé déjà activée. Le client se connecte sur /admin avec son identifiant et son mot de passe.</p>
+      <p>Clé déjà activée. Le client utilise son e-mail ou téléphone et son mot de passe.</p>
+      <p><a className="underline" href={'/admin?commerce=' + client.tenantId}>Lien de connexion du commerce</a></p>
     </div>}
   </section>;
 }

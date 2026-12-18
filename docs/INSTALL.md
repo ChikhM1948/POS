@@ -224,3 +224,30 @@ manuelles** : reconfigurer `MONGODB_URI` de ce déploiement `apps/api` vers la c
 redémarrer — les caisses déjà configurées se resynchronisent automatiquement à leur prochaine
 connexion (idempotent : les ventes déjà migrées ne sont jamais dupliquées, voir
 [`SYNC_STRATEGY.md`](SYNC_STRATEGY.md#idempotence--la-clé-de-voûte)).
+
+### Rattacher un poste vierge à un compte créé dans le Super Admin
+
+Déployez d’abord l’API avec la route `POST /sync/desktop`. La clé privée
+`LICENSE_PRIVATE_KEY` de l’API doit correspondre à la clé publique
+`POS_LICENSE_PUBLIC_KEY` du bureau. Conservez la paire déjà utilisée pour les licences.
+Pour une installation sans saisie d’adresse, définissez `POS_API_URL` à la compilation
+avec l’URL HTTPS de l’API. Sinon, communiquez cette URL au commerçant par un canal de confiance.
+
+1. Sur un poste sans commerce et sans licence locale, ouvrez le back-office avec **Ctrl+2**.
+2. Si le champ d’adresse apparaît, renseignez l’URL de l’API, sans ajouter `/auth/login`.
+3. Entrez l’identifiant et le mot de passe de l’administrateur. Internet est nécessaire pour cet import.
+4. Choisissez l’activité si elle n’a pas encore été définie. Vérifiez la boutique et le catalogue.
+5. Dans les paramètres de synchronisation, contrôlez la date de dernière synchronisation et les erreurs.
+
+La licence doit être active et liée au commerce. Elle garde ses dates et son bail hors ligne.
+L’import reprend le commerce, les boutiques, le compte administrateur connecté, les produits,
+les clients et fournisseurs, les écritures de compte, les ventes et les mouvements de stock.
+Les autres utilisateurs, leurs codes PIN et les documents commerciaux ne sont pas importés.
+Les comptes du personnel doivent être gérés séparément sur le poste. Évitez de modifier la même fiche
+des deux côtés entre deux synchronisations. Les modifications locales sont envoyées avant la relève
+des changements du serveur, toutes les minutes quand le réseau est disponible.
+
+Un poste déjà configuré conserve son commerce. Cet écran ne fusionne pas deux installations.
+Après un changement de mot de passe sur le web, connectez-vous au bureau avec Internet et le nouveau
+mot de passe pour actualiser l’accès hors ligne. Si le coffre du système est indisponible,
+une reconnexion peut être nécessaire après redémarrage à l’expiration du jeton.

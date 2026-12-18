@@ -36,6 +36,7 @@ export interface ITenant extends Document {
   license?: { key?: string; kind: 'trial' | 'paid' | 'lifetime'; activatedAt: Date; expiresAt: Date };
   appliedSubscriptionOrders?: string[];
   createdAt: Date;
+  updatedAt: Date;
 }
 
 const TenantSchema = new Schema<ITenant>(

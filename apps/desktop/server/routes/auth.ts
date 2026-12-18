@@ -1,3 +1,5 @@
+import { DEFAULT_API_URL } from '../license';
+import { protectPassword } from '../cloudSecret';
 import { Router } from 'express';
 import bcrypt from 'bcryptjs';
 import jwt from 'jsonwebtoken';
@@ -13,7 +15,7 @@ function slugify(input: string): string {
   );
 }
 
-export function authRouter({ db, jwtSecret, license }: Ctx) {
+export function authRouter({ db, jwtSecret, license, cloud }: Ctx) {
   const router = Router();
   // Poste installé : la session n'expire jamais (révocation = désactivation du compte, vérifiée à chaque requête).
   const sign = (claims: JwtClaims) => jwt.sign(claims, jwtSecret);
@@ -29,7 +31,8 @@ export function authRouter({ db, jwtSecret, license }: Ctx) {
       canViewPurchasePrice,
       tv: user.token_version ?? 0,
     };
-    return { token: sign(claims), tenantId: user.tenant_id, license: license.status(), user: { id: user.id, tenantId: user.tenant_id, storeId: user.store_id, name: user.name, role: user.role, canViewPurchasePrice } };
+    const tenant = db.prepare('SELECT business_type FROM tenants WHERE id=?').get(user.tenant_id) as any;
+    return { businessType: tenant?.business_type, token: sign(claims), tenantId: user.tenant_id, license: license.status(), user: { id: user.id, tenantId: user.tenant_id, storeId: user.store_id, name: user.name, role: user.role, canViewPurchasePrice } };
   }
 
   const accountDTO = (user: any) => ({ id: user.id, name: user.name, email: user.email, phone: user.phone ?? undefined });
@@ -69,7 +72,10 @@ export function authRouter({ db, jwtSecret, license }: Ctx) {
           // Conserver le dernier secret cloud jusqu'à la réception du nouveau hash : un jeton
           // expiré avant la réplication doit encore pouvoir se renouveler avec l'ancien secret.
           db.prepare("INSERT OR IGNORE INTO app_meta (key, value) SELECT 'cloud_previous_password', value FROM app_meta WHERE key = 'cloud_password'").run();
-          db.prepare("UPDATE app_meta SET value = ? WHERE key = 'cloud_password'").run(newPassword);
+          const linked = db.prepare("SELECT 1 FROM app_meta WHERE key='cloud_owner'").get();
+          const secret = linked ? protectPassword(newPassword) : newPassword;
+          if (linked && !secret) throw new HttpError(409, 'Coffre système indisponible.');
+          db.prepare("UPDATE app_meta SET value = ? WHERE key = 'cloud_password'").run(secret);
         }
       }
     })();
@@ -80,7 +86,7 @@ export function authRouter({ db, jwtSecret, license }: Ctx) {
   /** Poste local : un seul commerce par installation — permet à l'UI de se pré-configurer sans saisie d'identifiants techniques. */
   router.get('/local-info', handler((_req, res) => {
     const tenant = db.prepare('SELECT id, name FROM tenants LIMIT 1').get() as { id: string; name: string } | undefined;
-    if (!tenant) return res.json({ configured: false });
+    if (!tenant) return res.json({ configured: false, serverConfigured: !!DEFAULT_API_URL });
     const store = db.prepare('SELECT id FROM stores WHERE tenant_id = ? AND is_main_store = 1 AND active = 1').get(tenant.id) as { id: string } | undefined;
     res.json({ configured: true, tenantId: tenant.id, storeId: store?.id, businessName: tenant.name });
   }));
@@ -111,6 +117,7 @@ export function authRouter({ db, jwtSecret, license }: Ctx) {
     const bizName = businessName?.trim() || localPart;
     const name = adminName?.trim() || localPart;
     db.transaction(() => {
+      if (db.prepare('SELECT 1 FROM tenants LIMIT 1').get()) throw new HttpError(409, 'Poste déjà configuré.');
       db.prepare('INSERT INTO tenants (id, name, slug, legal, sync_enabled, created_at, updated_at) VALUES (?,?,?,?,0,?,?)').run(
         tenantId, bizName, slugify(bizName), JSON.stringify(phoneValue ? { phone: phoneValue } : {}), now, now,
       );
@@ -137,6 +144,12 @@ export function authRouter({ db, jwtSecret, license }: Ctx) {
     const { tenantId, email, password } = req.body ?? {};
     if (!email || !password) throw new HttpError(400, 'email et password sont requis.');
     // Poste local : un seul commerce, donc tenantId facultatif.
+    if (!cashierOnly && req.body.importCloud === true) {
+      if (typeof email !== 'string' || typeof password !== 'string') throw new HttpError(400, 'Identifiants requis.');
+      const url = DEFAULT_API_URL || String(req.body.serverUrl ?? '').trim().replace(/\/+$/, '');
+      const owner = await cloud.install(url, email, password, license);
+      return res.json(session(owner));
+    }
     const tid = tenantId ?? (db.prepare('SELECT id FROM tenants LIMIT 1').get() as { id: string } | undefined)?.id;
     if (!tid) throw new HttpError(401, 'Identifiants invalides.');
     const identifier = normalizeIdentifier(email);
@@ -144,7 +157,10 @@ export function authRouter({ db, jwtSecret, license }: Ctx) {
       .prepare(`SELECT * FROM users WHERE tenant_id = ? AND (email = ? OR phone = ?) AND active = 1 ${cashierOnly ? "AND role = 'cashier'" : ''} LIMIT 2`)
       .all(tid, identifier, identifier) as any[];
     const user = users.length === 1 ? users[0] : undefined;
-    if (!user || !(await bcrypt.compare(password, user.password_hash))) throw new HttpError(401, 'Identifiants invalides.');
+    if (!user || typeof password !== 'string') throw new HttpError(401, 'Identifiants invalides.');
+    const local = await bcrypt.compare(password, user.password_hash);
+    const valid = cloud && user.role === 'store_admin' ? await cloud.checkOwner(user, password, local) : local;
+    if (!valid) throw new HttpError(401, 'Identifiants invalides.');
     res.json(session(user));
   }
   router.post('/login', handler((req, res) => passwordLogin(req, res, false)));
