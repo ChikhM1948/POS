@@ -4,7 +4,7 @@ import { Router, Response } from 'express';
 import type { AuthenticatedRequest } from '../../middleware/auth';
 import { asyncHandler } from '../../middleware/asyncHandler';
 import { getAccountingJournal } from './journal.service';
-import { getSalesSummary, getTopProducts, getProfitSummary, getDebtsSummary, getTaxReturn } from './reports.service';
+import { productActivity, getSalesSummary, getTopProducts, getProfitSummary, getDebtsSummary, getTaxReturn } from './reports.service';
 
 export const reportsRouter = Router();
 
@@ -57,4 +57,9 @@ reportsRouter.get('/accounting-journal', asyncHandler(async (req: AuthenticatedR
 reportsRouter.post('/insights', rateLimit({ windowMs: 60_000, max: 6 }), asyncHandler(async (req, res) => {
   const { status, ...result } = await analyzeInsights(req.body);
   res.status(status).json(result);
+}));
+
+reportsRouter.get('/product-activity', asyncHandler(async (req: AuthenticatedRequest, res: Response) => {
+  const range = parseRange(req.query as Record<string, string | undefined>);
+  res.json({ activity: await productActivity(req.auth!.tenantId, range) });
 }));

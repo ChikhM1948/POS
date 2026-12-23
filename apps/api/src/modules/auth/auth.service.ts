@@ -1,4 +1,5 @@
 import bcrypt from 'bcryptjs';
+import { invalidateAuthCache } from '../../middleware/auth';
 import jwt from 'jsonwebtoken';
 import { User } from '../../models/User';
 import { Tenant } from '../../models/Tenant';
@@ -216,7 +217,12 @@ export async function provisionClient(input: SignupInput, kind: 'trial' | 'lifet
   const [{ key }] = await generateKeys(1, kind, undefined, input.businessName, String(tenantId));
   try {
     const result = await signupTenant({ ...input, activationKey: key }, { tenantId });
-    return { tenantId, key, kind, expiresAt: result.license?.expiresAt };
+    // Relire le compte par le même chemin que la connexion avant de confirmer la création.
+    const check = await loginWithPassword(String(tenantId), input.email, input.password);
+    if (!check || String(check.user.id) !== String(result.user.id) || check.user.role !== 'store_admin') {
+      throw Object.assign(new Error('Échec de la vérification des identifiants. Création annulée.'), { status: 500 });
+    }
+    return { tenantId, key, kind, expiresAt: result.license?.expiresAt, verified: true };
   } catch (error) {
     // MongoDB autonome ne prend pas en charge les transactions multi-documents.
     await Promise.all([
@@ -225,4 +231,23 @@ export async function provisionClient(input: SignupInput, kind: 'trial' | 'lifet
     ]);
     throw error;
   }
+}
+
+export async function resetClientPassword(tenantId: string, identifier: string, password: string) {
+  const email = normalizeIdentifier(identifier);
+  const filter = { tenantId, active: true, role: 'store_admin', $or: [{ email }, { phone: email }] };
+  const matches = await User.find(filter).select('_id passwordHash').limit(2);
+  if (matches.length !== 1) {
+    throw Object.assign(new Error('Vérifiez le commerce et l’identifiant de son administrateur actif.'), { status: 409 });
+  }
+  const user = matches[0];
+  const passwordHash = await bcrypt.hash(password, 12);
+  if (!await bcrypt.compare(password, passwordHash)) throw new Error('Vérification du mot de passe impossible.');
+  const result = await User.updateOne({ ...filter, _id: user._id, passwordHash: user.passwordHash },
+    { $set: { passwordHash }, $inc: { tokenVersion: 1 } });
+  if (result.modifiedCount !== 1) {
+    throw Object.assign(new Error('Compte modifié entre-temps. Réessayez.'), { status: 409 });
+  }
+  invalidateAuthCache(String(user._id));
+  return { updated: true };
 }

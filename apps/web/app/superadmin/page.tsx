@@ -169,7 +169,67 @@ interface StoreRow {
   keys: { key: string; kind: Kind; revoked: boolean; expiresAt?: string; used: boolean }[];
 }
 
+function validateClientPassword(data: FormData) {
+  const password = String(data.get('password') ?? '');
+  if (password !== data.get('passwordConfirmation')) throw new Error('Les deux mots de passe ne correspondent pas.');
+  if (password.length < 6 || new TextEncoder().encode(password).length > 72) {
+    throw new Error('Utilisez au moins 6 caractères et au maximum 72 octets.');
+  }
+}
+
+function PasswordFields({ field }: { field: string }) {
+  return <>
+    <label>Mot de passe<PasswordInput className={field} name="password" required minLength={6} placeholder="6 caractères minimum" autoComplete="new-password" /></label>
+    <label>Confirmer le mot de passe<PasswordInput className={field} name="passwordConfirmation" required minLength={6} autoComplete="new-password" /></label>
+  </>;
+}
+
+function ResetClientPassword({ token, store, close }: { token: string; store: StoreRow; close: () => void }) {
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const [done, setDone] = useState(false);
+  const field = 'mt-1 w-full rounded-xl bg-neutral-100 px-3 py-2 font-normal';
+  async function submit(event: React.FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const data = new FormData(event.currentTarget);
+    setError('');
+    setBusy(true);
+    try {
+      validateClientPassword(data);
+      await call(token, '/admin/clients/reset-password', {
+        method: 'POST', body: JSON.stringify({ ...Object.fromEntries(data), tenantId: store.id }),
+      });
+      setDone(true);
+    } catch (err) {
+      setError((err as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  }
+  return <dialog ref={node => { if (node && !node.open) node.showModal(); }} aria-labelledby="reset-title"
+    onCancel={e => { e.preventDefault(); if (!busy) close(); }}
+    className="m-auto w-[min(92vw,28rem)] rounded-2xl p-6 text-sm shadow-xl backdrop:bg-black/40">
+    <h2 id="reset-title" className="mb-3 text-lg font-semibold">Accès administrateur · {store.name}</h2>
+    {done ? <div role="status">
+      <p>Mot de passe modifié. Le client peut se reconnecter avec le nouveau mot de passe.</p>
+      <button type="button" onClick={close} className="mt-4 font-semibold text-brand-700">Fermer</button>
+    </div> : <form onSubmit={submit} className="grid gap-4">
+      <p>Les sessions web de cet administrateur seront fermées. La licence restera inchangée.</p>
+      <label>E-mail ou téléphone de l’administrateur<input name="email" required autoComplete="off" className={field} /></label>
+      <PasswordFields field={field} />
+      {error && <p role="alert" className="text-red-700">{error}</p>}
+      <div className="flex justify-end gap-4">
+        <button type="button" onClick={close} disabled={busy}>Annuler</button>
+        <button disabled={busy} className="rounded-xl bg-brand-700 px-4 py-3 font-semibold text-white disabled:opacity-50">
+          {busy ? 'Modification…' : 'Réinitialiser le mot de passe'}
+        </button>
+      </div>
+    </form>}
+  </dialog>;
+}
+
 function StoresPanel({ token, onSignOut }: { token: string; onSignOut: () => void }) {
+  const [resetStore, setResetStore] = useState<StoreRow | null>(null);
   const [stores, setStores] = useState<StoreRow[]>([]);
   const [q, setQ] = useState('');
   const [error, setError] = useState<string | null>(null);
@@ -186,6 +246,7 @@ function StoresPanel({ token, onSignOut }: { token: string; onSignOut: () => voi
   const kindLabel = (k: Kind) => (k === 'lifetime' ? 'À vie' : k === 'paid' ? 'Payante' : 'Essai');
   return (
     <div className="flex flex-col gap-4">
+      {resetStore && <ResetClientPassword token={token} store={resetStore} close={() => setResetStore(null)} />}
       <h1 className="text-3xl font-bold tracking-[-0.03em] text-neutral-900">Magasins enregistrés</h1>
       <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Rechercher par nom" className="rounded-xl border border-transparent bg-black/[0.05] px-3.5 py-2.5 text-sm text-neutral-900 placeholder:text-neutral-400 focus:border-brand-500/40 focus:bg-white" />
       {error && <p className="rounded-xl bg-red-50 px-3.5 py-2.5 text-sm text-red-700" role="alert">{error}</p>}
@@ -199,7 +260,8 @@ function StoresPanel({ token, onSignOut }: { token: string; onSignOut: () => voi
               <tr key={s.id} className="border-t border-black/[0.06] transition hover:bg-black/[0.02] align-top">
                 <td className="px-4 py-3"><div className="font-medium text-neutral-900">{s.name}</div><div className="text-xs text-neutral-400">{s.slug}</div>
                   <a href={'/admin?commerce=' + s.id} className="text-xs text-brand-700 underline">Lien de connexion du commerce</a>
-                  <code className="block select-all text-xs">{s.id}</code></td>
+                  <code className="block select-all text-xs">{s.id}</code>
+                  <button type="button" onClick={() => setResetStore(s)} className="mt-2 text-xs font-semibold text-brand-700 underline">Réinitialiser le mot de passe</button></td>
                 <td className="px-4 py-3">{s.status}</td>
                 <td className="px-4 py-3">{s.license ? kindLabel(s.license.kind) : '-'}</td>
                 <td className="px-4 py-3">{fmt(s.license?.expiresAt)}</td>
@@ -446,15 +508,17 @@ function StoreSelect({ token, value, onChange, className }: { token: string; val
 function ClientPanel({ token }: { token: string }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
-  const [client, setClient] = useState<{ tenantId: string; key: string; kind: Kind; expiresAt: string }>();
+  const [client, setClient] = useState<{ verified?: boolean; tenantId: string; key: string; kind: Kind; expiresAt: string }>();
   async function submit(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault();
     const form = e.currentTarget;
-    const body = JSON.stringify(Object.fromEntries(new FormData(form)));
+    const data = new FormData(form);
     setBusy(true);
     setClient(undefined);
     setError('');
     try {
+      validateClientPassword(data);
+      const body = JSON.stringify(Object.fromEntries(data));
       setClient(await call(token, '/admin/clients', { method: 'POST', body }));
       form.reset();
     } catch (err) {
@@ -471,7 +535,7 @@ function ClientPanel({ token }: { token: string }) {
       <label>Nom du commerce<input className={field} name="businessName" required maxLength={120} /></label>
       <label>Nom du responsable<input className={field} name="adminName" required maxLength={120} /></label>
       <label>Email ou téléphone<input className={field} name="email" required autoComplete="off" /></label>
-      <label>Mot de passe<PasswordInput className={field} name="password" required minLength={6} placeholder="6 caractères minimum" autoComplete="new-password" /></label>
+      <PasswordFields field={field} />
       <label>Licence<select className={field} name="kind">
         <option value="trial">Essai de {TRIAL_DAYS} jours dès la création</option>
         <option value="lifetime">À vie</option>
@@ -481,6 +545,7 @@ function ClientPanel({ token }: { token: string }) {
     {error && <p role="alert" className="mt-4 text-red-700">{error}</p>}
     {client && <div role="status" className="mt-4 rounded-xl bg-emerald-50 p-5 text-emerald-900">
       <strong>Compte créé · {client.kind === 'trial' ? 'Essai jusqu’au ' + fmt(client.expiresAt) : 'Licence à vie'}</strong>
+      {client.verified && <p>Identifiants vérifiés après enregistrement.</p>}
       <code className="my-2 block select-all">{client.key}</code>
       <p>Clé déjà activée. Le client utilise son e-mail ou téléphone et son mot de passe.</p>
       <p><a className="underline" href={'/admin?commerce=' + client.tenantId}>Lien de connexion du commerce</a></p>

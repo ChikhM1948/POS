@@ -31,7 +31,10 @@ test('Création client, activation et choix de l’activité', async () => {
       const credentials = { email: kind + '@example.org', password };
       const input = { ...credentials, businessName: kind, adminName: 'Client', kind };
       const path = '/license/admin/clients';
-      const result = await request(path, input, admin.token, 201);
+      await request(path, { ...input, passwordConfirmation: 'different' }, admin.token, 400);
+      const result = await request(path, { ...input, passwordConfirmation: password }, admin.token, 201);
+      assert.equal(result.verified, true);
+      assert.equal(result.token, undefined);
       const lic = await License.findOne({ key: result.key });
       assert.equal(lic?.boundTo, 'tenant:' + result.tenantId);
       assert.equal(lic?.kind, kind);
@@ -48,6 +51,19 @@ test('Création client, activation et choix de l’activité', async () => {
       await request(activity, { businessType: 'invalid' }, first.token, 400);
       await request(activity, { businessType: 'cafe' }, first.token);
       assert.equal((await login()).businessType, 'cafe');
+      const reset = path + '/reset-password';
+      const change = { tenantId: result.tenantId, email: credentials.email, password: 'changed-password', passwordConfirmation: 'changed-password' };
+      await request(reset, change, first.token, 401);
+      await request(reset, { ...change, tenantId: String(new mongoose.Types.ObjectId()) }, admin.token, 409);
+      await request(reset, { ...change, passwordConfirmation: 'different' }, admin.token, 400);
+      await request(reset, { ...change, password: 'é'.repeat(40), passwordConfirmation: 'é'.repeat(40) }, admin.token, 400);
+      assert.deepEqual(await request(reset, change, admin.token), { updated: true });
+      await request(activity, { businessType: 'cafe' }, first.token, 401);
+      await request('/auth/login', credentials, '', 401);
+      const after = await request('/auth/login', { ...credentials, password: change.password });
+      assert.equal(after.user.id, first.user.id);
+      assert.equal(after.businessType, 'cafe');
+      assert.equal(after.license.kind, kind);
     }
     assert.equal(await License.countDocuments(), 2);
   } finally {

@@ -1,5 +1,6 @@
 'use client';
 
+import { StockOverview } from '../../../components/admin/StockOverview';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useAdminAuth } from '../../../lib/adminAuth';
 import { adminFetch } from '../../../lib/adminApi';
@@ -21,7 +22,7 @@ export default function StockPage() {
   const [balances, setBalances] = useState<StockBalanceDTO[]>([]);
   const [selected, setSelected] = useState<StockBalanceDTO | null>(null);
   const [loading, setLoading] = useState(true);
-  const [tab, setTab] = useState<'stock' | 'batches' | 'reorder'>('stock');
+  const [tab, setTab] = useState<'stock' | 'batches' | 'reorder' | 'overview'>('stock');
   const [lowOnly, setLowOnly] = useState(false);
   const [search, setSearch] = useState('');
   const [error, setError] = useState<string | null>(null);
@@ -102,6 +103,12 @@ export default function StockPage() {
             {t(label)}
           </button>
         ))}
+        {session && session.role !== 'cashier' && (
+          <button onClick={() => setTab('overview')}
+            className={`-mb-px border-b-2 px-4 py-2 text-sm font-medium ${tab === 'overview' ? 'border-brand-600 text-neutral-900' : 'border-transparent text-neutral-500'}`}>
+            {t('inventory.overview')}
+          </button>
+        )}
         {tab === 'stock' && (
           <label className="ms-auto flex items-center gap-2 pb-1 text-sm text-neutral-600">
             <input type="checkbox" checked={lowOnly} onChange={(e) => setLowOnly(e.target.checked)} />
@@ -110,6 +117,10 @@ export default function StockPage() {
         )}
       </div>
 
+      {tab === 'overview' && session && session.role !== 'cashier' && storeId && !error && (
+        loading ? <p>{t('common.loading')}</p> :
+        <StockOverview key={storeId} storeId={storeId} token={session.token} balances={balances} />
+      )}
       {tab === 'batches' && <BatchesPanel storeId={storeId} />}
       {tab === 'reorder' && <ReorderPanel storeId={storeId} />}
 

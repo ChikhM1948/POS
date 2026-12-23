@@ -581,6 +581,7 @@ export interface TranslationDict {
   };
   inventory: {
     tabStock: string;
+    overview: string;
     tabBatches: string;
     tabReorder: string;
     lowOnly: string;
@@ -1528,6 +1529,7 @@ const fr: TranslationDict = {
   },
   inventory: {
     tabStock: 'Stock',
+    overview: "Pilotage",
     tabBatches: 'Lots & péremption',
     tabReorder: 'À réapprovisionner',
     lowOnly: 'Stock faible uniquement',
@@ -2481,6 +2483,7 @@ const ar: TranslationDict = {
   },
   inventory: {
     tabStock: 'المخزون',
+    overview: "تحليل المخزون",
     tabBatches: 'الدفعات والصلاحية',
     tabReorder: 'للتزوّد',
     lowOnly: 'المخزون المنخفض فقط',

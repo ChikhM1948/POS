@@ -64,6 +64,21 @@ export function reportsRouter({ db, cloud }: Ctx) {
     }));
     res.json({ products });
   }));
+  router.get('/product-activity', handler((req, res) => {
+    if (req.auth!.role === 'cashier') throw new HttpError(403, 'Forbidden');
+    const range = parseRange(req.query as Record<string, string | undefined>);
+    const activity = (['sale', 'refund'] as const).flatMap(type => {
+      const f = filter(req.auth!.tenantId, range, type);
+      return db.prepare(`SELECT json_extract(l.value,'$.productId') productId, s.type,
+        SUM(json_extract(l.value,'$.quantity')) quantity,
+        SUM(json_extract(l.value,'$.lineTotalCents') * 100.0 / (100 + json_extract(l.value,'$.taxRate'))
+          - json_extract(l.value,'$.quantity') * json_extract(l.value,'$.costPriceCents')) margin,
+        SUM(CASE WHEN json_extract(l.value,'$.costPriceCents') > 0 THEN 0 ELSE 1 END) missing
+        FROM sales s, json_each(s.lines) l WHERE ${f.where} GROUP BY productId`).all(...f.args);
+    });
+    res.json({ activity });
+  }));
+
 
   router.get('/profit', handler((req, res) => {
     const range = parseRange(req.query as any);

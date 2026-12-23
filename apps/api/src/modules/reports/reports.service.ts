@@ -266,3 +266,20 @@ export async function getTaxReturn(tenantId: string, filters: RangeFilters): Pro
     refundsCount: headers?.refunds ?? 0,
   };
 }
+
+export function productActivity(tenantId: string, range: RangeFilters) {
+  return Sale.aggregate([
+    { $match: { ...baseMatch(tenantId, range), status: 'completed', type: { $in: ['sale', 'refund'] } } },
+    { $unwind: '$lines' },
+    { $group: {
+      _id: { productId: '$lines.productId', type: '$type' },
+      quantity: { $sum: '$lines.quantity' },
+      margin: { $sum: { $subtract: [
+        { $divide: [{ $multiply: ['$lines.lineTotalCents', 100] }, { $add: [100, '$lines.taxRate'] }] },
+        { $multiply: ['$lines.quantity', '$lines.costPriceCents'] },
+      ] } },
+      missing: { $sum: { $cond: [{ $gt: ['$lines.costPriceCents', 0] }, 0, 1] } },
+    } },
+    { $project: { _id: 0, productId: '$_id.productId', type: '$_id.type', quantity: 1, margin: 1, missing: 1 } },
+  ]);
+}

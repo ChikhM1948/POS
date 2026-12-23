@@ -1,5 +1,5 @@
-import { provisionClient } from '../auth/auth.service';
-import { str } from '../../middleware/sanitize';
+import { provisionClient, resetClientPassword } from '../auth/auth.service';
+import { str, oid } from '../../middleware/sanitize';
 import { SUBSCRIPTION_PRICE_DZD } from '@pos-dz/shared';
 import { Types } from 'mongoose';
 import { Tenant } from '../../models/Tenant';
@@ -57,10 +57,22 @@ licenseRouter.post('/admin/clients', requirePlatformAdmin, asyncHandler(async (r
   const password = str(req.body?.password);
   const kind = req.body?.kind;
   if (!businessName || !adminName || !email || businessName.length > 120 || adminName.length > 120 ||
-      !password || password.length < 6 || (kind !== 'trial' && kind !== 'lifetime')) {
+      !password || password.length < 6 || Buffer.byteLength(password) > 72 ||
+      (req.body.passwordConfirmation !== undefined && req.body.passwordConfirmation !== password) || (kind !== 'trial' && kind !== 'lifetime')) {
     return res.status(400).json({ error: 'Vérifiez les coordonnées, le mot de passe et la licence.' });
   }
   res.status(201).json(await provisionClient({ businessName, adminName, email, password }, kind));
+}));
+
+licenseRouter.post('/admin/clients/reset-password', requirePlatformAdmin, asyncHandler(async (req: Request, res: Response) => {
+  const tenantId = oid(req.body?.tenantId);
+  const email = str(req.body?.email)?.trim();
+  const password = str(req.body?.password);
+  if (!tenantId || !email || !password || password.length < 6 || Buffer.byteLength(password) > 72 ||
+      password !== req.body.passwordConfirmation) {
+    return res.status(400).json({ error: 'Vérifiez le commerce, l’identifiant et les deux mots de passe.' });
+  }
+  res.json(await resetClientPassword(tenantId, email, password));
 }));
 
 licenseRouter.get('/admin/keys', requirePlatformAdmin, asyncHandler(async (req: Request, res: Response) => {
